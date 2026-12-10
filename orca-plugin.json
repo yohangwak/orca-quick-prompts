@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "quick-prompts",
   "name": "Quick Prompts",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Save reusable prompts, slash commands, and terminal commands in drag-and-drop folders, pin up to 8 fixed slots to Orca's status bar, and send to Native Chat or terminals in one click. Includes variables, Append/Steer, JSON sync, and 11 languages.",
   "author": {
     "name": "Yohan Gwak",
