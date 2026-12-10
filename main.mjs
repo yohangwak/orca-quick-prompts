@@ -1,0 +1,1762 @@
+import { readFileSync } from 'node:fs'
+import {
+  MAX_PINNED_SLOTS,
+  STORAGE_KEY,
+  createDefaultState,
+  normalizeState,
+  readSyncFile,
+  renderTemplate,
+  resolvePinnedSlots,
+  toneToStatusBarTone,
+  writeSyncFile
+} from './src/store.mjs'
+import {
+  readClipboardText,
+  runOrca,
+  runOrcaJson,
+  writeClipboardText
+} from './src/worker-cli.mjs'
+import {
+  TARGET_DIRECT_SLOT_COUNT,
+  loadEffectiveShortcuts,
+  watchUserKeybindings
+} from './src/keybindings.mjs'
+import { createTranslator, resolveLocale } from './src/i18n.mjs'
+
+let PLUGIN_VERSION = ''
+try {
+  const manifest = JSON.parse(readFileSync(new URL('./orca-plugin.json', import.meta.url), 'utf8'))
+  if (typeof manifest?.version === 'string') PLUGIN_VERSION = manifest.version
+} catch {
+  // Ignore manifest read failure
+}
+
+let activeDeactivateCleanup = null
+
+export async function deactivate() {
+  if (typeof activeDeactivateCleanup === 'function') {
+    activeDeactivateCleanup()
+    activeDeactivateCleanup = null
+  }
+}
+
+export default async function activate(orca) {
+  let uiLocale = resolveLocale(process.env.LC_ALL || process.env.LANG || Intl.DateTimeFormat().resolvedOptions().locale || 'en')
+  let tr = createTranslator(uiLocale)
+
+  function setUiLocale(raw) {
+    const next = resolveLocale(raw)
+    if (next !== uiLocale) {
+      uiLocale = next
+      tr = createTranslator(uiLocale)
+      return true
+    }
+    return false
+  }
+
+  let state = createDefaultState(uiLocale)
+  const SELECTED_TARGETS_STORAGE_KEY = 'quick-prompts.selected-targets.v1'
+  const TARGET_ORDER_STORAGE_KEY = 'quick-prompts.target-order.v1'
+  const MAX_REMEMBERED_WORKSPACES = 100
+  const MAX_REMEMBERED_TARGETS_PER_WS = 60
+  let settings = {
+    syncFilePath: '',
+    steerRunningChat: false,
+    composeOnlyMode: false,
+    autoSelectRecentMultiTab: false,
+    showStatusBarPins: true,
+    statusBarMaxLength: 14
+  }
+  let panelVisible = false
+  let cachedPluginKey = null
+  const selectedTargetByWorkspace = new Map()
+  const resolvedEnvByWorkspace = new Map()
+  const resolvedRemoteWorktreeByWsId = new Map()
+  const seenTargetOrderByWorkspace = new Map()
+  let selectedTargetsLoaded = false
+  let targetOrdersLoaded = false
+  let targetsStateReadyPromise = null
+  const cachedTargetBundleByWorkspace = new Map()
+  const cachedRemoteAgentsSnapshotByEnv = new Map()
+  const knownAgentPaneKeys = new Set()
+  const pendingStatusBarConfirm = new Map() // slotIndex -> { snippetId, timer }
+  const lastStatusBarSlotJson = new Map()
+  let cachedWorkspaceList = null // { workspaces, fetchedAt }
+  let cachedLocalAgentsSnapshot = null // { agents, fetchedAt }
+  let lastPostedTargetsJson = ''
+  let lastLeadingAgentRefreshAt = 0
+  let inFlightListTargets = null
+  let targetListSeq = 0
+  let lastAppliedTargetSeq = 0
+  let workspaceEpoch = 0
+  let lastActiveWsKey = null
+  let agentStatusDebounceTimer = null
+  let activeProjectName = null
+  let activeContext = null
+  let effectiveShortcuts = loadEffectiveShortcuts()
+  let lastShortcutsJson = JSON.stringify(effectiveShortcuts)
+  let stopKeybindingsWatch = null
+
+  function refreshShortcuts(notify = false) {
+    const next = loadEffectiveShortcuts({ pluginKey: cachedPluginKey || 'local.quick-prompts' })
+    const sig = JSON.stringify(next)
+    effectiveShortcuts = next
+    if (sig !== lastShortcutsJson) {
+      lastShortcutsJson = sig
+      if (notify) {
+        void syncStatusBar()
+        try {
+          orca.panels.post('shortcuts.changed', { shortcuts: effectiveShortcuts })
+        } catch {
+          // Panel closed
+        }
+      }
+      return true
+    }
+    return false
+  }
+
+  activeDeactivateCleanup = () => {
+    for (const entry of pendingStatusBarConfirm.values()) {
+      if (entry?.timer) clearTimeout(entry.timer)
+    }
+    pendingStatusBarConfirm.clear()
+    if (agentStatusDebounceTimer) {
+      clearTimeout(agentStatusDebounceTimer)
+      agentStatusDebounceTimer = null
+    }
+    if (typeof stopKeybindingsWatch === 'function') {
+      stopKeybindingsWatch()
+      stopKeybindingsWatch = null
+    }
+  }
+
+  async function loadSettings() {
+    try {
+      const res = await orca.host.call('settings.get')
+      const s = res?.settings || {}
+      settings = {
+        syncFilePath: typeof s.syncFilePath === 'string' ? s.syncFilePath.trim() : '',
+        steerRunningChat: Boolean(s.steerRunningChat),
+        composeOnlyMode: Boolean(s.composeOnlyMode),
+        autoSelectRecentMultiTab: Boolean(s.autoSelectRecentMultiTab),
+        showStatusBarPins: s.showStatusBarPins !== false,
+        statusBarMaxLength:
+          typeof s.statusBarMaxLength === 'number' && s.statusBarMaxLength >= 4
+            ? Math.min(32, Math.floor(s.statusBarMaxLength))
+            : 14
+      }
+    } catch (err) {
+      orca.log(`settings.get failed: ${err?.message || err}`)
+    }
+    return settings
+  }
+
+  async function loadState(preferSyncFile = true) {
+    await loadSettings()
+    let stored = null
+    try {
+      const res = await orca.host.call('storage.get', { key: STORAGE_KEY })
+      if (res && res.value) {
+        stored = normalizeState(res.value)
+      }
+    } catch (err) {
+      orca.log(`storage.get failed: ${err?.message || err}`)
+    }
+
+    let next = stored || createDefaultState(uiLocale)
+
+    if (preferSyncFile && settings.syncFilePath) {
+      const fromFile = readSyncFile(settings.syncFilePath)
+      if (fromFile && fromFile.state.updatedAt > (stored ? stored.updatedAt : 0)) {
+        next = fromFile.state
+        try {
+          await orca.host.call('storage.set', { key: STORAGE_KEY, value: next })
+        } catch {
+          // Ignore storage write error
+        }
+      } else if (!fromFile && stored) {
+        try {
+          writeSyncFile(settings.syncFilePath, next)
+        } catch (err) {
+          orca.log(`initial syncFile write failed: ${err?.message || err}`)
+        }
+      }
+    } else if (!stored) {
+      try {
+        await orca.host.call('storage.set', { key: STORAGE_KEY, value: next })
+      } catch {
+        // Ignore initial seed error
+      }
+    }
+
+    state = next
+    await syncStatusBar()
+    return state
+  }
+
+  async function persistState(nextRaw, { touchTimestamp = true, skipStatusBar = false } = {}) {
+    const normalized = normalizeState(nextRaw)
+    if (touchTimestamp) {
+      normalized.updatedAt = Date.now()
+    }
+    state = normalized
+    await orca.host.call('storage.set', { key: STORAGE_KEY, value: state })
+    let syncResult = { synced: false, filePath: null, error: null }
+    if (settings.syncFilePath) {
+      try {
+        syncResult = { ...writeSyncFile(settings.syncFilePath, state), error: null }
+      } catch (err) {
+        syncResult = { synced: false, filePath: settings.syncFilePath, error: err?.message || String(err) }
+        orca.log(`syncFile write failed: ${syncResult.error}`)
+      }
+    }
+    if (!skipStatusBar) {
+      await syncStatusBar()
+    }
+    try {
+      orca.panels.post('state.changed', { state, settings, syncResult })
+    } catch {
+      // No open panels
+    }
+    return { state, settings, syncResult }
+  }
+
+  function getPinnedSlots() {
+    return resolvePinnedSlots(state.snippets, activeProjectName)
+  }
+
+  function truncateLabel(label, maxLen) {
+    if (label.length <= maxLen) return label
+    return label.slice(0, Math.max(1, maxLen - 1)) + '…'
+  }
+
+  async function loadSelectedTargets() {
+    try {
+      const res = await orca.host.call('storage.get', { key: SELECTED_TARGETS_STORAGE_KEY })
+      const entries = res?.value
+      if (entries && typeof entries === 'object' && !Array.isArray(entries)) {
+        for (const [wsKey, rawVal] of Object.entries(entries)) {
+          if (typeof wsKey !== 'string' || !wsKey || selectedTargetByWorkspace.has(wsKey)) continue
+          const targetKey =
+            typeof rawVal === 'string'
+              ? rawVal
+              : rawVal && typeof rawVal === 'object' && typeof rawVal.key === 'string'
+                ? rawVal.key
+                : ''
+          if (targetKey && targetKey !== 'auto') {
+            selectedTargetByWorkspace.set(wsKey, targetKey)
+          }
+        }
+      }
+      selectedTargetsLoaded = true
+    } catch (err) {
+      orca.log(`loadSelectedTargets failed: ${err?.message || err}`)
+    }
+  }
+
+  function persistSelectedTargets() {
+    if (!selectedTargetsLoaded) return
+    while (selectedTargetByWorkspace.size > MAX_REMEMBERED_WORKSPACES) {
+      const oldestKey = selectedTargetByWorkspace.keys().next().value
+      if (oldestKey === undefined) break
+      selectedTargetByWorkspace.delete(oldestKey)
+    }
+    const obj = {}
+    for (const [k, v] of selectedTargetByWorkspace.entries()) {
+      if (typeof v === 'string' && v && v !== 'auto') {
+        obj[k] = v
+      }
+    }
+    void orca.host.call('storage.set', { key: SELECTED_TARGETS_STORAGE_KEY, value: obj }).catch((err) => {
+      orca.log(`persistSelectedTargets failed: ${err?.message || err}`)
+    })
+  }
+
+  async function loadTargetOrders() {
+    try {
+      const res = await orca.host.call('storage.get', { key: TARGET_ORDER_STORAGE_KEY })
+      const entries = res?.value
+      if (entries && typeof entries === 'object' && !Array.isArray(entries)) {
+        for (const [wsKey, keys] of Object.entries(entries)) {
+          if (typeof wsKey === 'string' && Array.isArray(keys) && !seenTargetOrderByWorkspace.has(wsKey)) {
+            const seenMap = new Map()
+            for (const k of keys) {
+              if (typeof k === 'string' && k && !seenMap.has(k)) {
+                seenMap.set(k, seenMap.size)
+              }
+            }
+            if (seenMap.size > 0) {
+              seenTargetOrderByWorkspace.set(wsKey, seenMap)
+            }
+          }
+        }
+      }
+      targetOrdersLoaded = true
+    } catch (err) {
+      orca.log(`loadTargetOrders failed: ${err?.message || err}`)
+    }
+  }
+
+  function persistTargetOrders() {
+    if (!targetOrdersLoaded) return
+    while (seenTargetOrderByWorkspace.size > MAX_REMEMBERED_WORKSPACES) {
+      const oldestKey = seenTargetOrderByWorkspace.keys().next().value
+      if (oldestKey === undefined) break
+      seenTargetOrderByWorkspace.delete(oldestKey)
+    }
+    const obj = {}
+    for (const [wsKey, seenMap] of seenTargetOrderByWorkspace.entries()) {
+      const ordered = [...seenMap.entries()]
+        .sort((a, b) => a[1] - b[1])
+        .map(([k]) => k)
+        .slice(-MAX_REMEMBERED_TARGETS_PER_WS)
+      if (ordered.length > 0) obj[wsKey] = ordered
+    }
+    void orca.host.call('storage.set', { key: TARGET_ORDER_STORAGE_KEY, value: obj }).catch((err) => {
+      orca.log(`persistTargetOrders failed: ${err?.message || err}`)
+    })
+  }
+
+  function ensureTargetsStateReady() {
+    if (!targetsStateReadyPromise) {
+      targetsStateReadyPromise = Promise.all([loadSelectedTargets(), loadTargetOrders()])
+    }
+    return targetsStateReadyPromise
+  }
+
+  async function syncStatusBar() {
+    const showPins = settings.showStatusBarPins !== false
+    const pinned = showPins ? getPinnedSlots() : Array(MAX_PINNED_SLOTS).fill(null)
+    const maxLen = settings.statusBarMaxLength || 14
+    const tasks = []
+    for (let i = 0; i < MAX_PINNED_SLOTS; i++) {
+      const slotId = `slot-${i + 1}`
+      const snippet = pinned[i]
+      const pending = pendingStatusBarConfirm.get(i)
+      let payload
+      if (snippet) {
+        const isConfirming = pending && pending.snippetId === snippet.id
+        const effectiveSbMode =
+          settings.composeOnlyMode && (snippet.mode || 'send') === 'send'
+            ? 'insert'
+            : snippet.mode || 'send'
+        const modeHint =
+          effectiveSbMode === 'send'
+            ? tr('sbModeSend')
+            : effectiveSbMode === 'insert'
+              ? tr('sbModeInsert')
+              : tr('sbModeCopy')
+        const shortcutHint = effectiveShortcuts?.slots?.[i]?.display || ''
+        const metaParts = [modeHint]
+        if (shortcutHint) metaParts.push(shortcutHint)
+        const metaHint = metaParts.join(' · ')
+        const slotNum = String(i + 1)
+        const prefix = snippet.icon ? `${snippet.icon} ` : ''
+        const previewText = truncateLabel(snippet.text.replace(/\s+/g, ' ').trim(), 240)
+        payload = {
+          id: slotId,
+          text: isConfirming
+            ? `⚠️ ${tr('sureQ')} ${truncateLabel(snippet.label, 8)}`
+            : `${slotNum} ${prefix}${truncateLabel(snippet.label, maxLen)}`,
+          tone: isConfirming ? 'warning' : toneToStatusBarTone(snippet.tone || 'neutral'),
+          tooltip: isConfirming
+            ? tr('sbConfirmTooltip', { text: previewText })
+            : `${previewText} (${metaHint})`,
+          visible: true
+        }
+      } else {
+        payload = {
+          id: slotId,
+          text: '',
+          visible: false
+        }
+      }
+      const sig = JSON.stringify(payload)
+      if (lastStatusBarSlotJson.get(slotId) === sig) continue
+      lastStatusBarSlotJson.set(slotId, sig)
+      tasks.push(
+        orca.host.call('statusBar.update', payload).catch((err) => {
+          lastStatusBarSlotJson.delete(slotId)
+          orca.log(`statusBar.update ${slotId} failed: ${err?.message || err}`)
+        })
+      )
+    }
+    if (tasks.length > 0) {
+      await Promise.all(tasks)
+    }
+  }
+
+  async function resolveOwnPluginKey() {
+    if (cachedPluginKey) return cachedPluginKey
+    try {
+      const res = await runOrcaJson(['plugin', 'list'], 6000)
+      const plugins = res?.result?.plugins || []
+      const match = plugins.find(
+        (p) => typeof p?.pluginKey === 'string' && p.pluginKey.endsWith('.quick-prompts')
+      )
+      if (match) {
+        cachedPluginKey = match.pluginKey
+        return cachedPluginKey
+      }
+    } catch (err) {
+      orca.log(`resolveOwnPluginKey failed: ${err?.message || err}`)
+    }
+    return 'local.quick-prompts'
+  }
+
+  function matchWorkspaceInList(ctx, allWs, workspacePath) {
+    let matched =
+      (ctx.workspaceId && allWs.find((w) => w.id === ctx.workspaceId)) ||
+      (workspacePath && allWs.find((w) => w.path === workspacePath)) ||
+      null
+    if (!matched && ctx.displayName) {
+      const nameCandidates = allWs.filter(
+        (w) => w.name === ctx.displayName && (!ctx.branch || w.branch === ctx.branch)
+      )
+      if (nameCandidates.length === 1) {
+        matched = nameCandidates[0]
+      }
+    }
+    return matched
+  }
+
+  function buildWorkspaceMetaFromContext(ctx, allWs) {
+    if (!ctx) {
+      return { context: null, projectName: null, hostId: 'local', workspacePath: null, resolvedWorktreeId: null }
+    }
+    let projectName = null
+    let hostId = 'local'
+    let workspacePath = null
+    let resolvedWorktreeId = null
+    if (typeof ctx.workspaceId === 'string') {
+      const rtMatch = ctx.workspaceId.match(/runtime:([a-zA-Z0-9-]+)/)
+      if (rtMatch) {
+        hostId = `runtime:${rtMatch[1]}`
+      }
+      const sepIdx = ctx.workspaceId.indexOf('::')
+      if (sepIdx !== -1) {
+        workspacePath = ctx.workspaceId.slice(sepIdx + 2)
+        resolvedWorktreeId = ctx.workspaceId
+      }
+    }
+    const matched = matchWorkspaceInList(ctx, allWs || [], workspacePath)
+    if (matched) {
+      if (matched.project) projectName = matched.project
+      if (matched.hostId) hostId = matched.hostId
+      if (matched.path) workspacePath = matched.path
+    }
+    if (ctx.workspaceId && !workspacePath && resolvedRemoteWorktreeByWsId.has(ctx.workspaceId)) {
+      const cached = resolvedRemoteWorktreeByWsId.get(ctx.workspaceId)
+      if (cached.worktreeId) resolvedWorktreeId = cached.worktreeId
+      if (cached.workspacePath) workspacePath = cached.workspacePath
+      if (cached.projectName && !projectName) projectName = cached.projectName
+      if (cached.envId && hostId === 'local') hostId = `runtime:${cached.envId}`
+    }
+    return { context: ctx, projectName, hostId, workspacePath, resolvedWorktreeId }
+  }
+
+  async function resolveActiveWorkspaceMeta(ctxOverride = null) {
+    let ctx = ctxOverride
+    if (!ctx) {
+      try {
+        ctx = await orca.host.call('workspace.readContext')
+      } catch {
+        ctx = null
+      }
+    }
+    activeContext = ctx
+    if (!ctx) {
+      activeProjectName = null
+      return { context: null, projectName: null, hostId: 'local', workspacePath: null }
+    }
+
+    let allWs = cachedWorkspaceList?.workspaces || []
+    const cacheStale = !cachedWorkspaceList || Date.now() - cachedWorkspaceList.fetchedAt > 30000
+    const cacheHasMatch = !cacheStale && Boolean(matchWorkspaceInList(ctx, allWs, null))
+    if (cacheStale || !cacheHasMatch) {
+      try {
+        const wsList = await orca.host.call('workspace.list', { includeStatus: false })
+        allWs = wsList?.workspaces || []
+        cachedWorkspaceList = { workspaces: allWs, fetchedAt: Date.now() }
+      } catch {
+        // workspace.list optional fallback
+      }
+    }
+
+    const meta = buildWorkspaceMetaFromContext(ctx, allWs)
+    const prevProject = activeProjectName
+    activeProjectName = meta.projectName
+    if (prevProject !== activeProjectName) {
+      void syncStatusBar()
+    }
+    return meta
+  }
+
+  function extractInstanceId(workspaceId) {
+    if (typeof workspaceId !== 'string') return null
+    const m = workspaceId.match(/^identity:wt2:[^:]+:([a-zA-Z0-9-]+)$/)
+    return m ? m[1] : null
+  }
+
+  async function resolveRemoteWorktreeIdentity(ctx, envIds) {
+    const wsId = ctx?.workspaceId
+    if (!wsId) return null
+    if (resolvedRemoteWorktreeByWsId.has(wsId)) {
+      return resolvedRemoteWorktreeByWsId.get(wsId)
+    }
+    const instId = extractInstanceId(wsId)
+    if (!instId || !envIds || envIds.length === 0) return null
+
+    const results = await Promise.all(
+      envIds.map(async (rEnvId) => {
+        try {
+          const r = await runOrcaJson(['worktree', 'list', '--environment', rEnvId], 6000)
+          const hit = (r?.result?.worktrees || []).find(
+            (w) => w.instanceId === instId || w.identity?.instanceId === instId || (w.identity?.key && w.identity.key.endsWith(`:${instId}`))
+          )
+          if (!hit) return null
+          const proj =
+            typeof hit.projectId === 'string' && hit.projectId.includes('/')
+              ? hit.projectId.split('/').pop()
+              : null
+          return {
+            envId: rEnvId,
+            worktreeId: hit.id || null,
+            workspacePath: hit.path || null,
+            projectName: proj
+          }
+        } catch {
+          return null
+        }
+      })
+    )
+    const found = results.find(Boolean) || null
+    if (found) {
+      resolvedRemoteWorktreeByWsId.set(wsId, found)
+      resolvedEnvByWorkspace.set(wsId, found.envId)
+    }
+    return found
+  }
+
+  function agentMatchesWorkspace(agentRow, ctx, meta) {
+    if (!agentRow) return false
+    const wtId = typeof agentRow.worktreeId === 'string' ? agentRow.worktreeId : ''
+    if (meta.resolvedWorktreeId && wtId) {
+      return wtId === meta.resolvedWorktreeId
+    }
+    if (meta.workspacePath && wtId) {
+      return wtId === meta.workspacePath || wtId.endsWith(`::${meta.workspacePath}`)
+    }
+    if (ctx.workspaceId && wtId && wtId === ctx.workspaceId) return true
+    if (agentRow.workspace && ctx.displayName && agentRow.workspace === ctx.displayName) {
+      if (!meta.projectName || !agentRow.repo || agentRow.repo === meta.projectName) {
+        return true
+      }
+    }
+    return false
+  }
+
+  function computeTargetSelection(wsKey, targets) {
+    let savedKey = selectedTargetByWorkspace.get(wsKey) || 'auto'
+    const hasSavedTarget = savedKey !== 'auto' && targets.some((t) => t.key === savedKey)
+    const activeSavedKey = hasSavedTarget ? savedKey : 'auto'
+
+    const pickMostRecent = () => {
+      let best = targets[0] || null
+      for (const t of targets) {
+        if ((t.updatedAt || 0) > (best?.updatedAt || 0)) {
+          best = t
+        }
+      }
+      return best
+    }
+
+    const chatTargets = targets.filter((t) => t.kind === 'chat')
+    const cliAgentTerms = targets.filter((t) => t.kind === 'terminal' && t.agent && t.agent !== 'terminal')
+    const singleChatWithPlainTerminals =
+      chatTargets.length === 1 && cliAgentTerms.length === 0 ? chatTargets[0] : null
+
+    const autoTarget =
+      targets.length === 1
+        ? targets[0]
+        : singleChatWithPlainTerminals
+          ? singleChatWithPlainTerminals
+          : settings.autoSelectRecentMultiTab
+            ? pickMostRecent()
+            : null
+
+    const effectiveTarget =
+      activeSavedKey === 'auto'
+        ? autoTarget
+        : targets.find((t) => t.key === activeSavedKey) || autoTarget
+
+    return {
+      selectedTargetKey: activeSavedKey,
+      effectiveTargetKey: effectiveTarget ? effectiveTarget.key : null
+    }
+  }
+
+  function terminalIdsSignature(terminals) {
+    return (terminals || []).map((t) => t.id).sort().join('|')
+  }
+
+  function targetsUiSignature(bundle) {
+    if (!bundle) return ''
+    return JSON.stringify({
+      workspace: bundle.workspace || null,
+      selectedTargetKey: bundle.selectedTargetKey || null,
+      effectiveTargetKey: bundle.effectiveTargetKey || null,
+      targets: (bundle.targets || []).map((t) => ({
+        key: t.key,
+        kind: t.kind,
+        sendVia: t.sendVia,
+        id: t.id,
+        title: t.title,
+        agent: t.agent,
+        state: t.state,
+        envId: t.envId ?? null
+      }))
+    })
+  }
+
+  function postTargetsToPanel(bundle, { force = false } = {}) {
+    if (!bundle) return false
+    const sig = targetsUiSignature(bundle)
+    if (!force && sig === lastPostedTargetsJson) return false
+    lastPostedTargetsJson = sig
+    void syncStatusBar()
+    try {
+      orca.panels.post('targets.changed', bundle)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  function recordAgentSnapshot(rawAgents, sourceEnvId) {
+    const list = Array.isArray(rawAgents) ? rawAgents : []
+    if (sourceEnvId) {
+      cachedRemoteAgentsSnapshotByEnv.set(sourceEnvId, { agents: list, fetchedAt: Date.now() })
+    } else {
+      cachedLocalAgentsSnapshot = { agents: list, fetchedAt: Date.now() }
+    }
+    if (knownAgentPaneKeys.size > 4000) {
+      knownAgentPaneKeys.clear()
+      for (const a of cachedLocalAgentsSnapshot?.agents || []) {
+        if (a?.paneKey) knownAgentPaneKeys.add(a.paneKey)
+      }
+      for (const snap of cachedRemoteAgentsSnapshotByEnv.values()) {
+        for (const a of snap.agents || []) {
+          if (a?.paneKey) knownAgentPaneKeys.add(a.paneKey)
+        }
+      }
+    }
+    for (const a of list) {
+      if (a?.paneKey) knownAgentPaneKeys.add(a.paneKey)
+    }
+  }
+
+  function sortTargetsStable(wsKey, targets) {
+    let seenMap = seenTargetOrderByWorkspace.get(wsKey)
+    if (!seenMap) {
+      seenMap = new Map()
+      seenTargetOrderByWorkspace.set(wsKey, seenMap)
+    } else {
+      // Refresh LRU position
+      seenTargetOrderByWorkspace.delete(wsKey)
+      seenTargetOrderByWorkspace.set(wsKey, seenMap)
+    }
+    // Seed unseen terminals first (matches Orca's default leftmost terminal tab), then unseen chats
+    const unseen = targets.filter((t) => !seenMap.has(t.key))
+    if (unseen.length > 0) {
+      unseen.sort((a, b) => {
+        if (a.kind !== b.kind) return a.kind === 'terminal' ? -1 : 1
+        return (a.order ?? 0) - (b.order ?? 0)
+      })
+      let nextIdx = 0
+      for (const v of seenMap.values()) {
+        if (v >= nextIdx) nextIdx = v + 1
+      }
+      for (const t of unseen) {
+        seenMap.set(t.key, nextIdx++)
+      }
+      persistTargetOrders()
+    }
+    targets.sort((a, b) => {
+      const sa = seenMap.get(a.key) ?? 9999
+      const sb = seenMap.get(b.key) ?? 9999
+      if (sa !== sb) return sa - sb
+      return a.key.localeCompare(b.key)
+    })
+  }
+
+  function buildInstantTargetBundleFromCache(ctx) {
+    if (!ctx) return null
+    activeContext = ctx
+    const wsKey = ctx.workspaceId || ctx.displayName || 'default'
+    const meta = buildWorkspaceMetaFromContext(ctx, cachedWorkspaceList?.workspaces || [])
+    if (meta.projectName && meta.projectName !== activeProjectName) {
+      activeProjectName = meta.projectName
+      void syncStatusBar()
+    }
+    const localTerminalCount = (ctx.terminals || []).length
+    const envId =
+      meta.hostId && meta.hostId.startsWith('runtime:')
+        ? meta.hostId.slice('runtime:'.length)
+        : resolvedEnvByWorkspace.get(wsKey) || null
+
+    const snap = envId ? cachedRemoteAgentsSnapshotByEnv.get(envId) : cachedLocalAgentsSnapshot
+    const cachedEntry = cachedTargetBundleByWorkspace.get(wsKey)
+    if (!snap && !cachedEntry) return null
+
+    const targets = []
+    const terminalMetaById = new Map()
+    if (snap) {
+      const matched = (snap.agents || []).filter((a) => agentMatchesWorkspace(a, ctx, meta))
+      matched.forEach((a, order) => {
+        if (a.kind === 'chat' && a.orcaSessionId) {
+          targets.push({
+            key: `chat:${a.orcaSessionId}`,
+            kind: 'chat',
+            sendVia: 'agent-cli',
+            id: a.orcaSessionId,
+            title: a.title || `${a.agent || 'Agent'} Chat`,
+            agent: a.agent || 'chat',
+            state: a.state || 'done',
+            updatedAt: Number.isFinite(a.updatedAt) ? a.updatedAt : 0,
+            order,
+            envId
+          })
+        } else if (a.terminalId) {
+          terminalMetaById.set(a.terminalId, { ...a, order })
+        }
+      })
+    } else if (cachedEntry) {
+      for (const t of cachedEntry.bundle.targets || []) {
+        if (t.kind === 'chat') targets.push(t)
+      }
+    }
+
+    for (const [idx, t] of (ctx.terminals || []).entries()) {
+      const info = terminalMetaById.get(t.id)
+      targets.push({
+        key: `term:${t.id}`,
+        kind: 'terminal',
+        sendVia: 'terminal-host',
+        id: t.id,
+        title: t.title || info?.title || 'Terminal',
+        agent: info?.agent || 'terminal',
+        state: info?.state || 'idle',
+        order: info?.order ?? (1000 + idx),
+        envId
+      })
+    }
+
+    if (localTerminalCount === 0 && envId && cachedEntry) {
+      for (const t of cachedEntry.bundle.targets || []) {
+        if (t.kind === 'terminal' && t.sendVia === 'terminal-cli') {
+          targets.push(t)
+        }
+      }
+    }
+
+    sortTargetsStable(wsKey, targets)
+    const selection = computeTargetSelection(wsKey, targets)
+    return {
+      workspace: {
+        id: wsKey,
+        displayName: ctx.displayName,
+        branch: ctx.branch,
+        projectName: meta.projectName,
+        hostId: meta.hostId
+      },
+      targets,
+      ...selection
+    }
+  }
+
+  async function listTargets({ forceFresh = false, ctxOverride = null } = {}) {
+    if (!forceFresh && inFlightListTargets) {
+      return inFlightListTargets
+    }
+    const run = listTargetsUncached({ ctxOverride }).finally(() => {
+      if (inFlightListTargets === run) {
+        inFlightListTargets = null
+      }
+    })
+    inFlightListTargets = run
+    return run
+  }
+
+  async function listTargetsUncached({ ctxOverride = null } = {}) {
+    await ensureTargetsStateReady()
+    const meta = await resolveActiveWorkspaceMeta(ctxOverride)
+    const ctx = meta.context
+    if (!ctx) {
+      return { workspace: null, targets: [], selectedTargetKey: null, effectiveTargetKey: null }
+    }
+
+    const targets = []
+    const terminalMetaById = new Map()
+    const wsKey = ctx.workspaceId || ctx.displayName || 'default'
+    const localTerminalCount = (ctx.terminals || []).length
+    let envId =
+      meta.hostId && meta.hostId.startsWith('runtime:')
+        ? meta.hostId.slice('runtime:'.length)
+        : resolvedEnvByWorkspace.get(wsKey) || null
+
+    // 1. Native Chat + Agent metadata via Orca CLI (supports local and paired remote hosts)
+    const cliAgentTerminals = []
+    const collectAgents = (rawAgents, sourceEnvId) => {
+      const matched = (rawAgents || []).filter((a) => agentMatchesWorkspace(a, ctx, meta))
+      matched.forEach((a, order) => {
+        if (a.kind === 'chat' && a.orcaSessionId) {
+          targets.push({
+            key: `chat:${a.orcaSessionId}`,
+            kind: 'chat',
+            sendVia: 'agent-cli',
+            id: a.orcaSessionId,
+            title: a.title || `${a.agent || 'Agent'} Chat`,
+            agent: a.agent || 'chat',
+            state: a.state || 'done',
+            updatedAt: Number.isFinite(a.updatedAt) ? a.updatedAt : 0,
+            order,
+            envId: sourceEnvId
+          })
+        } else if (a.terminalId) {
+          terminalMetaById.set(a.terminalId, { ...a, order })
+        } else if (a.orcaSessionId) {
+          cliAgentTerminals.push({ ...a, order, envId: sourceEnvId })
+        }
+      })
+      return matched.length
+    }
+
+    // Start local Host API agents.list in parallel with CLI probes
+    const hostAgentsPromise = orca.host.call('agents.list').catch(() => null)
+    let prefetchedRemoteTermRes = null
+    let prefetchedRemoteTermEnvId = null
+
+    try {
+      let matchedCount = 0
+      let omittedHostIds = []
+
+      if (envId) {
+        if (!meta.resolvedWorktreeId && !meta.workspacePath && extractInstanceId(ctx.workspaceId)) {
+          const resolved = await resolveRemoteWorktreeIdentity(ctx, [envId])
+          if (resolved) {
+            meta.resolvedWorktreeId = resolved.worktreeId
+            meta.workspacePath = resolved.workspacePath
+            if (resolved.projectName && !meta.projectName) {
+              meta.projectName = resolved.projectName
+              activeProjectName = resolved.projectName
+            }
+          }
+        }
+        const wtArgs = meta.resolvedWorktreeId ? ['--worktree', `id:${meta.resolvedWorktreeId}`] : []
+        const agentReq = runOrcaJson(['agent', 'list', '--environment', envId], 8000)
+        const termReq =
+          localTerminalCount === 0
+            ? runOrcaJson(['terminal', 'list', '--environment', envId, ...wtArgs], 6000).catch((err) => {
+                orca.log(`remote terminal list failed: ${err?.message || err}`)
+                return null
+              })
+            : Promise.resolve(null)
+        const [res, termRes] = await Promise.all([agentReq, termReq])
+        prefetchedRemoteTermRes = termRes
+        prefetchedRemoteTermEnvId = envId
+        if (Array.isArray(res?.result?.agents)) {
+          recordAgentSnapshot(res.result.agents, envId)
+        }
+        matchedCount = collectAgents(res?.result?.agents, envId)
+        if (matchedCount === 0 && !(termRes?.result?.terminals?.length > 0)) {
+          resolvedEnvByWorkspace.delete(wsKey)
+          envId = null
+          prefetchedRemoteTermRes = null
+          prefetchedRemoteTermEnvId = null
+        }
+      }
+
+      if (matchedCount === 0 && !prefetchedRemoteTermRes) {
+        const localRes = await runOrcaJson(['agent', 'list'], 8000)
+        if (Array.isArray(localRes?.result?.agents)) {
+          recordAgentSnapshot(localRes.result.agents, null)
+        }
+        matchedCount = collectAgents(localRes?.result?.agents, null)
+        omittedHostIds = localRes?.result?.hostScope?.omittedHostIds || []
+
+        // Paired remote workspaces are omitted from default `agent list`; resolve identity & probe omitted runtimes
+        if (matchedCount === 0 && omittedHostIds.length > 0) {
+          const remoteEnvIds = omittedHostIds
+            .filter((h) => typeof h === 'string' && h.startsWith('runtime:'))
+            .map((h) => h.slice('runtime:'.length))
+
+          if (!meta.resolvedWorktreeId && !meta.workspacePath && extractInstanceId(ctx.workspaceId)) {
+            const resolved = await resolveRemoteWorktreeIdentity(ctx, remoteEnvIds)
+            if (resolved) {
+              meta.resolvedWorktreeId = resolved.worktreeId
+              meta.workspacePath = resolved.workspacePath
+              if (resolved.projectName && !meta.projectName) {
+                meta.projectName = resolved.projectName
+                activeProjectName = resolved.projectName
+              }
+              envId = resolved.envId
+              const wtArgs = meta.resolvedWorktreeId ? ['--worktree', `id:${meta.resolvedWorktreeId}`] : []
+              const [r, termRes] = await Promise.all([
+                runOrcaJson(['agent', 'list', '--environment', resolved.envId], 6000),
+                localTerminalCount === 0
+                  ? runOrcaJson(['terminal', 'list', '--environment', resolved.envId, ...wtArgs], 6000).catch(() => null)
+                  : Promise.resolve(null)
+              ])
+              prefetchedRemoteTermRes = termRes
+              prefetchedRemoteTermEnvId = resolved.envId
+              if (Array.isArray(r?.result?.agents)) {
+                recordAgentSnapshot(r.result.agents, resolved.envId)
+              }
+              matchedCount = collectAgents(r?.result?.agents || [], resolved.envId)
+            }
+          }
+
+          if (matchedCount === 0 && !prefetchedRemoteTermRes) {
+            const remoteResults = await Promise.all(
+              remoteEnvIds.map(async (rEnvId) => {
+                try {
+                  const r = await runOrcaJson(['agent', 'list', '--environment', rEnvId], 6000)
+                  if (Array.isArray(r?.result?.agents)) {
+                    recordAgentSnapshot(r.result.agents, rEnvId)
+                  }
+                  return { rEnvId, agents: r?.result?.agents || [] }
+                } catch {
+                  return { rEnvId, agents: [] }
+                }
+              })
+            )
+            for (const { rEnvId, agents } of remoteResults) {
+              const count = collectAgents(agents, rEnvId)
+              if (count > 0) {
+                resolvedEnvByWorkspace.set(wsKey, rEnvId)
+                envId = rEnvId
+                matchedCount += count
+              }
+            }
+          }
+        }
+      }
+    } catch (err) {
+      orca.log(`orca agent list failed: ${err?.message || err}`)
+    }
+
+    // 2. Host API agents.list (already awaited in parallel)
+    const agentRes = await hostAgentsPromise
+    for (const a of agentRes?.agents || []) {
+      if (a.terminalId && !terminalMetaById.has(a.terminalId)) {
+        terminalMetaById.set(a.terminalId, {
+          agent: a.agent,
+          state: a.state,
+          title: a.title,
+          order: 999
+        })
+      }
+    }
+
+    // 3. Terminals in focused workspace
+    for (const [idx, t] of (ctx.terminals || []).entries()) {
+      const info = terminalMetaById.get(t.id)
+      targets.push({
+        key: `term:${t.id}`,
+        kind: 'terminal',
+        sendVia: 'terminal-host',
+        id: t.id,
+        title: t.title || info?.title || 'Terminal',
+        agent: info?.agent || 'terminal',
+        state: info?.state || 'idle',
+        order: info?.order ?? (1000 + idx),
+        envId
+      })
+    }
+
+    // 4. Remote (paired) live terminals via `orca terminal list --environment <envId>`
+    if (localTerminalCount === 0 && envId) {
+      try {
+        let termRes = prefetchedRemoteTermEnvId === envId ? prefetchedRemoteTermRes : null
+        if (!termRes) {
+          const wtArgs = meta.resolvedWorktreeId ? ['--worktree', `id:${meta.resolvedWorktreeId}`] : []
+          termRes = await runOrcaJson(['terminal', 'list', '--environment', envId, ...wtArgs], 6000)
+        }
+        const remoteTerms = (termRes?.result?.terminals || []).filter((rt) => {
+          if (!rt?.handle || rt.writable === false || rt.connected === false) return false
+          if (meta.resolvedWorktreeId && rt.worktreeId) return rt.worktreeId === meta.resolvedWorktreeId
+          if (meta.workspacePath && rt.worktreePath) return rt.worktreePath === meta.workspacePath
+          return true
+        })
+        remoteTerms.forEach((rt, idx) => {
+          targets.push({
+            key: `rterm:${rt.handle}`,
+            kind: 'terminal',
+            sendVia: 'terminal-cli',
+            id: rt.handle,
+            title: rt.title || `${rt.agentIdentity || 'Terminal'}`,
+            agent: rt.agentIdentity || 'terminal',
+            state: 'idle',
+            updatedAt: Number.isFinite(rt.lastOutputAt) ? rt.lastOutputAt : 0,
+            order: 1000 + idx,
+            envId
+          })
+        })
+      } catch (err) {
+        orca.log(`remote terminal list failed: ${err?.message || err}`)
+      }
+    }
+
+    // 5. Sleeping/unattached remote terminal agents fallback (copy-only only when no chat or live terminal exists)
+    if (targets.length === 0 && cliAgentTerminals.length > 0) {
+      for (const a of cliAgentTerminals) {
+        targets.push({
+          key: `agent-term:${a.orcaSessionId}`,
+          kind: 'terminal',
+          sendVia: 'copy-only',
+          id: a.orcaSessionId,
+          title: a.title || `${a.agent || 'Agent'} Terminal`,
+          agent: a.agent || 'terminal',
+          state: a.state || 'done',
+          order: a.order,
+          envId: a.envId ?? envId
+        })
+      }
+    }
+
+    // Keep stable UI chip order per workspace (never jump when a tab replies or is clicked)
+    sortTargetsStable(wsKey, targets)
+
+    if (targets.length === 0) {
+      orca.log(
+        `targets empty: ws=${ctx.displayName || ''} id=${ctx.workspaceId || ''} host=${meta.hostId} proj=${meta.projectName || ''}`
+      )
+    }
+
+    const selection = computeTargetSelection(wsKey, targets)
+    const bundle = {
+      workspace: {
+        id: wsKey,
+        displayName: ctx.displayName,
+        branch: ctx.branch,
+        projectName: meta.projectName,
+        hostId: meta.hostId
+      },
+      targets,
+      ...selection
+    }
+    cachedTargetBundleByWorkspace.set(wsKey, {
+      bundle,
+      fetchedAt: Date.now(),
+      localTerminalSig: terminalIdsSignature(ctx.terminals)
+    })
+    void syncStatusBar()
+    return bundle
+  }
+
+  async function resolveTargetsFast(preferredTargetKey) {
+    let ctx = null
+    try {
+      ctx = await orca.host.call('workspace.readContext')
+    } catch {
+      ctx = null
+    }
+    if (!ctx) {
+      return { targetBundle: await listTargets(), usedCache: false }
+    }
+    const wsKey = ctx.workspaceId || ctx.displayName || 'default'
+    const cached = cachedTargetBundleByWorkspace.get(wsKey)
+    const sig = terminalIdsSignature(ctx.terminals)
+    if (
+      cached &&
+      cached.localTerminalSig === sig &&
+      cached.bundle.targets.length > 0 &&
+      ((preferredTargetKey &&
+        preferredTargetKey !== 'auto' &&
+        cached.bundle.targets.some((t) => t.key === preferredTargetKey)) ||
+        Date.now() - cached.fetchedAt < 30000)
+    ) {
+      const selection = computeTargetSelection(wsKey, cached.bundle.targets)
+      return {
+        targetBundle: {
+          ...cached.bundle,
+          workspace: {
+            ...cached.bundle.workspace,
+            displayName: ctx.displayName ?? cached.bundle.workspace.displayName,
+            branch: ctx.branch ?? cached.bundle.workspace.branch
+          },
+          ...selection
+        },
+        usedCache: true
+      }
+    }
+    return { targetBundle: await listTargets(), usedCache: false }
+  }
+
+  async function renderSnippetText(rawText, workspaceMeta) {
+    const needsClipboard = /\{\{\s*clipboard\s*\}\}/i.test(rawText)
+    const clipboard = needsClipboard ? await readClipboardText() : ''
+    return renderTemplate(rawText, {
+      branch: workspaceMeta?.branch || '',
+      workspace: workspaceMeta?.displayName || '',
+      clipboard
+    })
+  }
+
+  function recordUsageInBackground(snippetId) {
+    const idx = state.snippets.findIndex((s) => s.id === snippetId)
+    if (idx === -1) return
+    const nextSnippets = state.snippets.map((s, i) =>
+      i === idx ? { ...s, useCount: (s.useCount || 0) + 1, lastUsedAt: Date.now() } : s
+    )
+    void persistState({ ...state, snippets: nextSnippets }, { touchTimestamp: false, skipStatusBar: true }).catch((err) => {
+      orca.log(`recordUsage failed: ${err?.message || err}`)
+    })
+  }
+
+  async function deliverToTarget(target, rendered, snippet, mode, options) {
+    if (target.sendVia === 'copy-only') {
+      await writeClipboardText(rendered)
+      recordUsageInBackground(snippet.id)
+      const pasteKey = process.platform === 'darwin' ? '⌘V' : 'Ctrl+V'
+      return {
+        ok: true,
+        action: 'copied-for-chat',
+        targetTitle: target.title,
+        message: tr('copiedRemoteTerm', { key: pasteKey })
+      }
+    }
+
+    if (target.kind === 'terminal' && target.sendVia === 'terminal-cli') {
+      const enter = mode === 'send'
+      const args = ['terminal', 'send', '--terminal', target.id, '--text', rendered]
+      if (enter) args.push('--enter')
+      if (target.envId) args.push('--environment', target.envId)
+      const sendRes = await runOrcaJson(args, 15000)
+      if (!sendRes?.ok) {
+        const errMsg = sendRes?.error?.message || tr('termSendFailed')
+        orca.log(`remote terminal send error: ${errMsg}`)
+        return { ok: false, staleRetryable: true, action: 'send-failed', targetTitle: target.title, message: tr('sendFailed', { msg: errMsg }) }
+      }
+      recordUsageInBackground(snippet.id)
+      return {
+        ok: true,
+        action: enter ? 'sent-terminal' : 'inserted-terminal',
+        targetTitle: target.title,
+        message: enter
+          ? tr('sentTerminal', { title: target.title })
+          : tr('insertedTerminal', { title: target.title })
+      }
+    }
+
+    if (target.kind === 'terminal' && target.sendVia === 'terminal-host') {
+      const enter = mode === 'send'
+      try {
+        await orca.host.call('terminal.sendText', {
+          terminalId: target.id,
+          text: rendered,
+          enter
+        })
+      } catch (err) {
+        const errMsg = err?.message || tr('termSendFailed')
+        orca.log(`local terminal send error: ${errMsg}`)
+        return { ok: false, staleRetryable: true, action: 'send-failed', targetTitle: target.title, message: tr('sendFailed', { msg: errMsg }) }
+      }
+      recordUsageInBackground(snippet.id)
+      return {
+        ok: true,
+        action: enter ? 'sent-terminal' : 'inserted-terminal',
+        targetTitle: target.title,
+        message: enter
+          ? tr('sentTerminal', { title: target.title })
+          : tr('insertedTerminal', { title: target.title })
+      }
+    }
+
+    // Native Chat via `orca agent send`
+    if (mode === 'insert') {
+      await writeClipboardText(rendered)
+      recordUsageInBackground(snippet.id)
+      const pasteKey = process.platform === 'darwin' ? '⌘V' : 'Ctrl+V'
+      return {
+        ok: true,
+        action: 'copied-for-chat',
+        targetTitle: target.title,
+        message: tr('copiedForChat', { key: pasteKey })
+      }
+    }
+
+    const args = ['agent', 'send', '--id', `orca_session_id:${target.id}`, '--text', rendered]
+    const steer =
+      typeof options.steerRunningChat === 'boolean'
+        ? options.steerRunningChat
+        : settings.steerRunningChat
+    const isBareCompact = /^\/compact[ \t\r\n]*$/i.test(rendered)
+    // Orca treats `--now` + `/compact` as plain steered text instead of compaction (#61703)
+    if (steer && target.state === 'working' && !isBareCompact) {
+      args.push('--now')
+    }
+    if (target.envId) {
+      args.push('--environment', target.envId)
+    }
+
+    const sendRes = await runOrcaJson(args, 15000)
+    if (!sendRes?.ok) {
+      const errMsg = sendRes?.error?.message || tr('chatSendFailed')
+      orca.log(`agent send error: ${errMsg}`)
+      return { ok: false, staleRetryable: true, action: 'send-failed', targetTitle: target.title, message: tr('sendFailed', { msg: errMsg }) }
+    }
+    if (sendRes?.result?.status === 'refused') {
+      const reason = sendRes.result.message || sendRes.result.code || tr('sessionRefused')
+      orca.log(`agent send refused: ${reason}`)
+      return { ok: false, action: 'send-refused', targetTitle: target.title, message: tr('refusedMsg', { msg: reason }) }
+    }
+
+    recordUsageInBackground(snippet.id)
+    const receiptState = sendRes?.result?.receipt?.state
+    const queued = receiptState === 'admitted_queued'
+    return {
+      ok: true,
+      action: queued ? 'queued-chat' : 'sent-chat',
+      targetTitle: target.title,
+      message: queued
+        ? tr('queuedChat', { title: target.title })
+        : tr('sentChat', { title: target.title })
+    }
+  }
+
+  async function executeSnippet(snippet, options = {}) {
+    let mode = options.modeOverride || snippet.mode || 'send'
+    if (!options.modeOverride && settings.composeOnlyMode && mode === 'send') {
+      mode = 'insert'
+    }
+
+    if (mode === 'copy') {
+      let wsMeta = activeContext
+      if (/\{\{\s*(branch|workspace)\s*\}\}/i.test(snippet.text)) {
+        try {
+          wsMeta = await orca.host.call('workspace.readContext')
+        } catch {
+          // Keep last known context
+        }
+      }
+      const rendered = await renderSnippetText(snippet.text, wsMeta)
+      await writeClipboardText(rendered)
+      recordUsageInBackground(snippet.id)
+      return {
+        ok: true,
+        action: 'copied',
+        message: tr('copiedLabel', { label: snippet.label })
+      }
+    }
+
+    const { targetBundle, usedCache } = await resolveTargetsFast(options.targetKey)
+    const rendered = await renderSnippetText(snippet.text, targetBundle.workspace)
+
+    const pickTarget = (bundle) => {
+      const chosenKey =
+        bundle.targets.length > 1
+          ? bundle.effectiveTargetKey
+          : options.targetKey && options.targetKey !== 'auto'
+            ? options.targetKey
+            : bundle.effectiveTargetKey
+      if (!chosenKey && bundle.targets.length > 1) {
+        return { needsPick: true, target: null }
+      }
+      const target = chosenKey
+        ? bundle.targets.find((t) => t.key === chosenKey) || null
+        : bundle.targets[0] || null
+      return { needsPick: false, target }
+    }
+
+    let picked = pickTarget(targetBundle)
+    if (picked.needsPick) {
+      postTargetsToPanel(targetBundle, { force: true })
+      return {
+        ok: false,
+        action: 'needs-target-selection',
+        message: tr('multiTabNeedsPick', { count: targetBundle.targets.length })
+      }
+    }
+
+    if (!picked.target) {
+      await writeClipboardText(rendered)
+      return {
+        ok: false,
+        action: 'copied-fallback',
+        message: tr('noOpenTargetCopied')
+      }
+    }
+
+    const res = await deliverToTarget(picked.target, rendered, snippet, mode, options)
+    if (!res.ok && res.staleRetryable && usedCache) {
+      if (targetBundle.workspace?.id) {
+        cachedTargetBundleByWorkspace.delete(targetBundle.workspace.id)
+      }
+      const freshBundle = await listTargets()
+      try {
+        orca.panels.post('targets.changed', freshBundle)
+      } catch {
+        // Panel closed
+      }
+      const retryPicked = pickTarget(freshBundle)
+      if (retryPicked.needsPick) {
+        return {
+          ok: false,
+          action: 'needs-target-selection',
+          message: tr('multiTabNeedsPick', { count: freshBundle.targets.length })
+        }
+      }
+      if (retryPicked.target && retryPicked.target.key !== picked.target.key) {
+        return deliverToTarget(retryPicked.target, rendered, snippet, mode, options)
+      }
+    }
+    return res
+  }
+
+  async function runPinnedSlot(slotIndex, { modeOverride = undefined } = {}) {
+    const pinned = getPinnedSlots()
+    const snippet = pinned[slotIndex]
+    if (!snippet) {
+      return tr('slotEmpty', { num: slotIndex + 1 })
+    }
+
+    const effectiveMode = modeOverride || (settings.composeOnlyMode && (snippet.mode || 'send') === 'send' ? 'insert' : snippet.mode || 'send')
+
+    // Two-click confirmation guard for status bar / shortcut when confirm === true and actually sending
+    if (snippet.confirm && effectiveMode === 'send') {
+      const existing = pendingStatusBarConfirm.get(slotIndex)
+      if (!existing || existing.snippetId !== snippet.id) {
+        if (existing?.timer) clearTimeout(existing.timer)
+        const timer = setTimeout(() => {
+          pendingStatusBarConfirm.delete(slotIndex)
+          void syncStatusBar()
+        }, 3500)
+        pendingStatusBarConfirm.set(slotIndex, { snippetId: snippet.id, timer })
+        await syncStatusBar()
+        return tr('slotConfirmGuard', { label: snippet.label })
+      }
+      clearTimeout(existing.timer)
+      pendingStatusBarConfirm.delete(slotIndex)
+      await syncStatusBar()
+    }
+
+    try {
+      const res = await executeSnippet(snippet, { modeOverride })
+      const shouldNotifyHiddenCopy =
+        res.ok &&
+        !panelVisible &&
+        (res.action === 'copied-for-chat' || res.action === 'copied')
+      if (!res.ok || shouldNotifyHiddenCopy) {
+        await orca.host.call('notifications.show', { title: 'Quick Prompts', body: res.message }).catch(() => {})
+      }
+      try {
+        orca.panels.post('action.feedback', res)
+      } catch {
+        // Panel closed
+      }
+      return res.ok ? '' : res.message
+    } catch (err) {
+      const msg = tr('failedPrefix', { msg: err?.message || err })
+      orca.log(msg)
+      await orca.host.call('notifications.show', { title: 'Quick Prompts', body: msg }).catch(() => {})
+      return msg
+    }
+  }
+
+  // Load persisted target selection/order before registering panel handlers & events
+  // so an early targets.list or workspace.changed cannot overwrite saved order with empty maps.
+  await ensureTargetsStateReady()
+
+  // Register commands: toggle-panel + slot 1..8
+  async function togglePanelCommand() {
+    try {
+      if (panelVisible) {
+        await orca.host.call('commands.run', { action: 'sidebar.right.toggle' })
+        panelVisible = false
+        return ''
+      }
+      const pluginKey = await resolveOwnPluginKey()
+      await runOrca(['plugin', 'open', pluginKey, '--panel', 'main'], 6000)
+      panelVisible = true
+      return ''
+    } catch (err) {
+      orca.log(`toggle-panel failed: ${err?.message || err}`)
+      // Fallback: toggle right sidebar
+      try {
+        await orca.host.call('commands.run', { action: 'sidebar.right.toggle' })
+      } catch {
+        // Ignore
+      }
+      return tr('toggleError', { msg: err?.message || err })
+    }
+  }
+
+  orca.commands.register('toggle-panel', togglePanelCommand)
+
+  for (let i = 0; i < MAX_PINNED_SLOTS; i++) {
+    const idx = i
+    orca.commands.register(`run-slot-${idx + 1}`, async () => runPinnedSlot(idx))
+    orca.commands.register(`insert-slot-${idx + 1}`, async () => runPinnedSlot(idx, { modeOverride: 'insert' }))
+  }
+
+  async function selectTargetByCommand({ delta = 0, directIndex = null } = {}) {
+    await ensureTargetsStateReady()
+    const bundle = await listTargets()
+    const list = Array.isArray(bundle?.targets) ? bundle.targets : []
+    if (list.length === 0) {
+      const msg = tr('targetSwitchNoTargets')
+      const feedback = { ok: false, action: 'target-select-error', message: msg }
+      try {
+        orca.panels.post('action.feedback', feedback)
+      } catch {
+        // Panel closed
+      }
+      if (!panelVisible) {
+        await orca.host.call('notifications.show', { title: 'Quick Prompts', body: msg }).catch(() => {})
+      }
+      return msg
+    }
+
+    let nextIdx = -1
+    if (Number.isInteger(directIndex)) {
+      if (directIndex < 0 || directIndex >= list.length) {
+        const msg = tr('targetSlotOutOfRange', { num: directIndex + 1, count: list.length })
+        const feedback = { ok: false, action: 'target-select-error', message: msg }
+        try {
+          orca.panels.post('action.feedback', feedback)
+        } catch {
+          // Panel closed
+        }
+        if (!panelVisible) {
+          await orca.host.call('notifications.show', { title: 'Quick Prompts', body: msg }).catch(() => {})
+        }
+        return msg
+      }
+      nextIdx = directIndex
+    } else {
+      const activeKey =
+        bundle.selectedTargetKey && bundle.selectedTargetKey !== 'auto'
+          ? bundle.selectedTargetKey
+          : bundle.effectiveTargetKey
+      const curIdx = activeKey ? list.findIndex((t) => t.key === activeKey) : -1
+      const step = delta < 0 ? -1 : 1
+      if (curIdx === -1) {
+        nextIdx = step > 0 ? 0 : list.length - 1
+      } else if (list.length === 1) {
+        nextIdx = 0
+      } else {
+        nextIdx = (curIdx + step + list.length) % list.length
+      }
+    }
+
+    const chosen = list[nextIdx]
+    const wsKey = bundle.workspace?.id || bundle.workspace?.name || activeContext?.workspaceId || lastActiveWsKey || 'default'
+    workspaceEpoch += 1
+    targetListSeq += 1
+    lastAppliedTargetSeq = targetListSeq
+    lastActiveWsKey = wsKey
+    selectedTargetByWorkspace.delete(wsKey)
+    selectedTargetByWorkspace.set(wsKey, chosen.key)
+    persistSelectedTargets()
+
+    const selection = computeTargetSelection(wsKey, list)
+    const updated = { ...bundle, ...selection }
+    cachedTargetBundleByWorkspace.set(wsKey, { bundle: updated, fetchedAt: Date.now() })
+    lastPostedTargetsJson = targetsUiSignature(updated)
+    void syncStatusBar()
+
+    try {
+      orca.panels.post('targets.changed', updated)
+    } catch {
+      // Panel closed
+    }
+
+    const agentName = chosen.agent || (chosen.kind === 'terminal' ? 'Terminal' : 'Chat')
+    const rawLabel = chosen.title && chosen.title !== agentName ? `${agentName} · ${chosen.title}` : chosen.title || agentName
+    const msg = tr('targetSwitchedToast', {
+      num: nextIdx + 1,
+      total: list.length,
+      target: truncateLabel(rawLabel, 36)
+    })
+    const feedback = { ok: true, action: 'target-selected', message: msg, targetKey: chosen.key }
+    try {
+      orca.panels.post('action.feedback', feedback)
+    } catch {
+      // Panel closed
+    }
+    if (!panelVisible) {
+      await orca.host.call('notifications.show', { title: 'Quick Prompts', body: msg }).catch(() => {})
+    }
+    return ''
+  }
+
+  orca.commands.register('target-prev', async () => selectTargetByCommand({ delta: -1 }))
+  orca.commands.register('target-next', async () => selectTargetByCommand({ delta: 1 }))
+  for (let i = 0; i < TARGET_DIRECT_SLOT_COUNT; i++) {
+    const idx = i
+    orca.commands.register(`select-target-${idx + 1}`, async () => selectTargetByCommand({ directIndex: idx }))
+  }
+
+  // Panel RPC handlers
+  orca.panels.handle('state.get', async (input) => {
+    if (input && typeof input.locale === 'string' && input.locale.trim()) {
+      setUiLocale(input.locale.trim())
+    }
+    refreshShortcuts(false)
+    await loadState(true)
+    return { state, settings, pluginVersion: PLUGIN_VERSION, shortcuts: effectiveShortcuts }
+  })
+
+  orca.panels.handle('locale.sync', async (input) => {
+    if (input && typeof input.locale === 'string' && input.locale.trim()) {
+      if (setUiLocale(input.locale.trim())) {
+        await syncStatusBar()
+      }
+    }
+    return { locale: uiLocale }
+  })
+
+  orca.panels.handle('command.run', async (input) => {
+    const cmd = input?.command
+    if (cmd === 'toggle-panel') {
+      await togglePanelCommand()
+      return { ok: true }
+    }
+    if (cmd === 'run-slot' && Number.isInteger(input?.slotIndex) && input.slotIndex >= 0 && input.slotIndex < MAX_PINNED_SLOTS) {
+      const msg = await runPinnedSlot(input.slotIndex)
+      return { ok: true, message: msg || '' }
+    }
+    if (cmd === 'insert-slot' && Number.isInteger(input?.slotIndex) && input.slotIndex >= 0 && input.slotIndex < MAX_PINNED_SLOTS) {
+      const msg = await runPinnedSlot(input.slotIndex, { modeOverride: 'insert' })
+      return { ok: true, message: msg || '' }
+    }
+    if (cmd === 'target-prev') {
+      const msg = await selectTargetByCommand({ delta: -1 })
+      return { ok: !msg, message: msg || '' }
+    }
+    if (cmd === 'target-next') {
+      const msg = await selectTargetByCommand({ delta: 1 })
+      return { ok: !msg, message: msg || '' }
+    }
+    if (cmd === 'select-target' && Number.isInteger(input?.targetIndex) && input.targetIndex >= 0 && input.targetIndex < TARGET_DIRECT_SLOT_COUNT) {
+      const msg = await selectTargetByCommand({ directIndex: input.targetIndex })
+      return { ok: !msg, message: msg || '' }
+    }
+    return { ok: false }
+  })
+
+  orca.panels.handle('state.save', async (input) => {
+    return persistState(input?.state)
+  })
+
+  orca.panels.handle('targets.list', async (input) => {
+    const bundle = await listTargets({ forceFresh: Boolean(input?.forceFresh) })
+    lastPostedTargetsJson = targetsUiSignature(bundle)
+    return bundle
+  })
+
+  orca.panels.handle('targets.select', async (input) => {
+    await ensureTargetsStateReady()
+    workspaceEpoch += 1
+    targetListSeq += 1
+    lastAppliedTargetSeq = targetListSeq
+    let ctx = null
+    try {
+      ctx = await orca.host.call('workspace.readContext')
+    } catch {
+      ctx = null
+    }
+    const wsKey = ctx?.workspaceId || ctx?.displayName || activeContext?.workspaceId || input?.workspaceId || 'default'
+    lastActiveWsKey = wsKey
+    const key = typeof input?.targetKey === 'string' ? input.targetKey : 'auto'
+    if (key === 'auto') {
+      selectedTargetByWorkspace.delete(wsKey)
+    } else {
+      selectedTargetByWorkspace.delete(wsKey)
+      selectedTargetByWorkspace.set(wsKey, key)
+    }
+    persistSelectedTargets()
+    const cached = cachedTargetBundleByWorkspace.get(wsKey)
+    if (cached && cached.bundle.targets.length > 0) {
+      const selection = computeTargetSelection(wsKey, cached.bundle.targets)
+      const updated = { ...cached.bundle, ...selection }
+      cached.bundle = updated
+      lastPostedTargetsJson = targetsUiSignature(updated)
+      void syncStatusBar()
+      return updated
+    }
+    const fresh = await listTargets({ forceFresh: true })
+    lastPostedTargetsJson = targetsUiSignature(fresh)
+    void syncStatusBar()
+    return fresh
+  })
+
+  orca.panels.handle('targets.reorder', async (input) => {
+    await ensureTargetsStateReady()
+    const orderedKeys = Array.isArray(input?.orderedKeys)
+      ? input.orderedKeys.filter((k) => typeof k === 'string' && k)
+      : []
+    if (orderedKeys.length === 0) {
+      return listTargets()
+    }
+    workspaceEpoch += 1
+    targetListSeq += 1
+    lastAppliedTargetSeq = targetListSeq
+    let ctx = null
+    try {
+      ctx = await orca.host.call('workspace.readContext')
+    } catch {
+      ctx = null
+    }
+    const wsKey = ctx?.workspaceId || ctx?.displayName || activeContext?.workspaceId || input?.workspaceId || 'default'
+    const prevMap = seenTargetOrderByWorkspace.get(wsKey)
+    const nextMap = new Map()
+    for (const k of orderedKeys) {
+      if (!nextMap.has(k)) nextMap.set(k, nextMap.size)
+    }
+    if (prevMap) {
+      const rest = [...prevMap.entries()].sort((a, b) => a[1] - b[1]).map(([k]) => k)
+      for (const k of rest) {
+        if (!nextMap.has(k)) nextMap.set(k, nextMap.size)
+      }
+    }
+    seenTargetOrderByWorkspace.delete(wsKey)
+    seenTargetOrderByWorkspace.set(wsKey, nextMap)
+    persistTargetOrders()
+
+    const cached = cachedTargetBundleByWorkspace.get(wsKey)
+    if (cached && cached.bundle.targets.length > 0) {
+      const nextTargets = [...cached.bundle.targets]
+      sortTargetsStable(wsKey, nextTargets)
+      const selection = computeTargetSelection(wsKey, nextTargets)
+      const updated = { ...cached.bundle, targets: nextTargets, ...selection }
+      cached.bundle = updated
+      lastPostedTargetsJson = targetsUiSignature(updated)
+      return updated
+    }
+    const fresh = await listTargets({ forceFresh: true })
+    lastPostedTargetsJson = targetsUiSignature(fresh)
+    return fresh
+  })
+
+  orca.panels.handle('snippet.run', async (input) => {
+    const snippet = state.snippets.find((s) => s.id === input?.snippetId)
+    if (!snippet) {
+      throw Object.assign(new Error(tr('snippetNotFound')), { code: 'invalid_params' })
+    }
+    return executeSnippet(snippet, {
+      modeOverride: input?.modeOverride,
+      targetKey: input?.targetKey,
+      steerRunningChat: input?.steerRunningChat
+    })
+  })
+
+  orca.panels.handle('panel.visibility', async (input) => {
+    panelVisible = Boolean(input?.visible)
+    return { visible: panelVisible }
+  })
+
+  orca.panels.handle('settings.update', async (input) => {
+    if (input && typeof input.key === 'string') {
+      await orca.host.call('settings.set', { key: input.key, value: input.value })
+      await loadSettings()
+      if (input.key === 'syncFilePath' && settings.syncFilePath) {
+        const fromFile = readSyncFile(settings.syncFilePath)
+        if (fromFile && fromFile.state.updatedAt > state.updatedAt) {
+          await persistState(fromFile.state, { touchTimestamp: false })
+        } else {
+          writeSyncFile(settings.syncFilePath, state)
+        }
+      }
+      await syncStatusBar()
+    }
+    return { settings, state }
+  })
+
+  orca.panels.handle('sync.now', async () => {
+    await loadSettings()
+    if (!settings.syncFilePath) {
+      return { ok: false, message: tr('syncPathNotConfigured') }
+    }
+    const fromFile = readSyncFile(settings.syncFilePath)
+    if (fromFile && fromFile.state.updatedAt > state.updatedAt) {
+      await persistState(fromFile.state, { touchTimestamp: false })
+      return { ok: true, direction: 'pulled', message: tr('syncLoadedFrom', { path: fromFile.filePath }) }
+    }
+    const res = writeSyncFile(settings.syncFilePath, state)
+    return { ok: true, direction: 'pushed', message: tr('syncSavedTo', { path: res.filePath }) }
+  })
+
+  orca.panels.handle('import.json', async (input) => {
+    const parsed = typeof input?.raw === 'string' ? JSON.parse(input.raw) : input?.raw
+    const normalized = normalizeState(parsed, uiLocale)
+    return persistState(normalized, { touchTimestamp: true })
+  })
+
+  // Events
+  function scheduleFreshTargetsRefresh(ctxOverride = null, { syncBar = false, epoch = workspaceEpoch } = {}) {
+    const seq = ++targetListSeq
+    void (async () => {
+      try {
+        const targetBundle = await listTargets({ forceFresh: true, ctxOverride })
+        if (epoch !== workspaceEpoch || seq <= lastAppliedTargetSeq) return
+        lastAppliedTargetSeq = seq
+        postTargetsToPanel(targetBundle)
+        if (syncBar) {
+          void syncStatusBar()
+        }
+      } catch {
+        // Panel closed or refresh failed
+      }
+    })()
+  }
+
+  orca.events.on('workspace.changed', (payload) => {
+    const epoch = ++workspaceEpoch
+    const ctx = payload?.context || null
+    const nextWsKey = ctx?.workspaceId || ctx?.displayName || null
+    if (nextWsKey) {
+      lastActiveWsKey = nextWsKey
+    }
+    if (ctx) {
+      const instant = buildInstantTargetBundleFromCache(ctx)
+      if (instant) {
+        postTargetsToPanel(instant)
+      }
+    }
+    scheduleFreshTargetsRefresh(ctx, { syncBar: true, epoch })
+  })
+
+  orca.events.on('agent.status.changed', (payload) => {
+    const paneKey = typeof payload?.paneKey === 'string' && payload.paneKey ? payload.paneKey : null
+    const isNewPane = Boolean(paneKey && !knownAgentPaneKeys.has(paneKey))
+    if (paneKey) knownAgentPaneKeys.add(paneKey)
+
+    const now = Date.now()
+    if (isNewPane && now - lastLeadingAgentRefreshAt >= 150) {
+      lastLeadingAgentRefreshAt = now
+      scheduleFreshTargetsRefresh(null)
+      return
+    }
+
+    if (agentStatusDebounceTimer) clearTimeout(agentStatusDebounceTimer)
+    agentStatusDebounceTimer = setTimeout(() => {
+      agentStatusDebounceTimer = null
+      scheduleFreshTargetsRefresh(null)
+    }, 150)
+  })
+
+  // Startup initialization
+  stopKeybindingsWatch = watchUserKeybindings(() => refreshShortcuts(true))
+  const initMeta = await resolveActiveWorkspaceMeta()
+  if (initMeta?.context) {
+    lastActiveWsKey = initMeta.context.workspaceId || initMeta.context.displayName || null
+  }
+  refreshShortcuts(false)
+  await loadState(true)
+  void listTargets({ forceFresh: true }).catch(() => {})
+  orca.log('Quick Prompts worker activated')
+}

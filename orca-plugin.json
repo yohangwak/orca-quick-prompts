@@ -1,0 +1,197 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "quick-prompts",
+  "name": "Quick Prompts",
+  "version": "1.0.0",
+  "description": "Save reusable prompts, slash commands, and terminal commands in drag-and-drop folders, pin up to 8 fixed slots to Orca's status bar, and send to Native Chat or terminals in one click. Includes variables, Append/Steer, JSON sync, and 11 languages.",
+  "author": {
+    "name": "Yohan Gwak",
+    "url": "https://github.com/yohangwak"
+  },
+  "repository": "https://github.com/yohangwak/orca-quick-prompts",
+  "homepage": "https://github.com/yohangwak/orca-quick-prompts",
+  "license": "MIT",
+  "icon": "images/icon.png",
+  "cover": {
+    "path": "images/cover.png",
+    "alt": "Quick Prompts sidebar panel with drag-and-drop folder tiles, pinned bottom status bar buttons, and one-click prompt sending in Orca"
+  },
+  "screenshots": [
+    {
+      "path": "images/screenshot-1-chat-targets.png",
+      "alt": "Pick any open Native Chat or terminal with numbered chips or shortcuts, toggle Append or Steer, and auto-target a single chat over plain shells",
+      "caption": "Numbered target chips, Append & Steer toggles, and smart single-chat auto-selection"
+    },
+    {
+      "path": "images/screenshot-2-statusbar-pins.png",
+      "alt": "Pin up to 8 prompts to fixed slots in Orca's bottom status bar—always one click or Ctrl+Shift+1–8 away even when the sidebar is closed",
+      "caption": "8 fixed bottom status bar pin slots that keep empty slots in place"
+    },
+    {
+      "path": "images/screenshot-3-terminal-variables.png",
+      "alt": "Send or prefill terminal commands with {{branch}}, {{workspace}}, and {{clipboard}} variables plus a 2-click misclick guard",
+      "caption": "Terminal Send/Insert with live template variables and a 2-click safety guard"
+    },
+    {
+      "path": "images/screenshot-4-settings-sync.png",
+      "alt": "4-tab Settings modal and snippet editor with 1–8 fixed pin slots, customizable cross-OS shortcuts, JSON sync, and 11 UI languages",
+      "caption": "4-tab Settings, 1–8 slot picker, customizable shortcuts, JSON sync, and 11 languages"
+    },
+    {
+      "path": "images/screenshot-5-light-mode.png",
+      "alt": "Quick Prompts adapting to Orca's Light theme with native design tokens across tiles, numbered target chips, status bar pins, and Settings",
+      "caption": "Native Dark and Light Orca theme support built on --orca-* design tokens"
+    }
+  ],
+  "engines": {
+    "orca": ">=1.4.304"
+  },
+  "pluginApi": 1,
+  "main": "main.mjs",
+  "contributes": {
+    "panels": [
+      {
+        "id": "main",
+        "title": "Quick Prompts",
+        "icon": {
+          "path": "M7.2 3.5 H16.8 A4.2 4.2 0 0 1 21 7.7 V13.3 A4.2 4.2 0 0 1 16.8 17.5 H9.1 L4.55 20.65 C3.85 21.12 3 20.62 3 19.78 V7.7 A4.2 4.2 0 0 1 7.2 3.5 Z M13.6 4.6 L7.55 11.3 H11.35 L10.4 16.4 L16.45 9.7 H12.65 Z",
+          "viewBox": "0 0 24 24",
+          "mode": "fill"
+        },
+        "entry": "panel.html",
+        "ui": "html",
+        "whenHidden": "keep"
+      }
+    ],
+    "commands": [
+      { "id": "toggle-panel", "title": "Quick Prompts: Toggle Sidebar Panel", "when": "workspace" },
+      { "id": "run-slot-1", "title": "Quick Prompts: Run Pinned Slot 1", "when": "workspace" },
+      { "id": "run-slot-2", "title": "Quick Prompts: Run Pinned Slot 2", "when": "workspace" },
+      { "id": "run-slot-3", "title": "Quick Prompts: Run Pinned Slot 3", "when": "workspace" },
+      { "id": "run-slot-4", "title": "Quick Prompts: Run Pinned Slot 4", "when": "workspace" },
+      { "id": "run-slot-5", "title": "Quick Prompts: Run Pinned Slot 5", "when": "workspace" },
+      { "id": "run-slot-6", "title": "Quick Prompts: Run Pinned Slot 6", "when": "workspace" },
+      { "id": "run-slot-7", "title": "Quick Prompts: Run Pinned Slot 7", "when": "workspace" },
+      { "id": "run-slot-8", "title": "Quick Prompts: Run Pinned Slot 8", "when": "workspace" },
+      { "id": "insert-slot-1", "title": "Quick Prompts: Compose / Insert Pinned Slot 1", "when": "workspace" },
+      { "id": "insert-slot-2", "title": "Quick Prompts: Compose / Insert Pinned Slot 2", "when": "workspace" },
+      { "id": "insert-slot-3", "title": "Quick Prompts: Compose / Insert Pinned Slot 3", "when": "workspace" },
+      { "id": "insert-slot-4", "title": "Quick Prompts: Compose / Insert Pinned Slot 4", "when": "workspace" },
+      { "id": "insert-slot-5", "title": "Quick Prompts: Compose / Insert Pinned Slot 5", "when": "workspace" },
+      { "id": "insert-slot-6", "title": "Quick Prompts: Compose / Insert Pinned Slot 6", "when": "workspace" },
+      { "id": "insert-slot-7", "title": "Quick Prompts: Compose / Insert Pinned Slot 7", "when": "workspace" },
+      { "id": "insert-slot-8", "title": "Quick Prompts: Compose / Insert Pinned Slot 8", "when": "workspace" },
+      { "id": "target-prev", "title": "Quick Prompts: Previous Send Target", "when": "workspace" },
+      { "id": "target-next", "title": "Quick Prompts: Next Send Target", "when": "workspace" },
+      { "id": "select-target-1", "title": "Quick Prompts: Select Send Target 1", "when": "workspace" },
+      { "id": "select-target-2", "title": "Quick Prompts: Select Send Target 2", "when": "workspace" },
+      { "id": "select-target-3", "title": "Quick Prompts: Select Send Target 3", "when": "workspace" },
+      { "id": "select-target-4", "title": "Quick Prompts: Select Send Target 4", "when": "workspace" },
+      { "id": "select-target-5", "title": "Quick Prompts: Select Send Target 5", "when": "workspace" },
+      { "id": "select-target-6", "title": "Quick Prompts: Select Send Target 6", "when": "workspace" },
+      { "id": "select-target-7", "title": "Quick Prompts: Select Send Target 7", "when": "workspace" },
+      { "id": "select-target-8", "title": "Quick Prompts: Select Send Target 8", "when": "workspace" }
+    ],
+    "keybindings": [
+      { "command": "toggle-panel", "key": "Mod+Alt+Y", "when": "workspace" },
+      { "command": "run-slot-1", "key": "Ctrl+Shift+1", "when": "workspace" },
+      { "command": "run-slot-2", "key": "Ctrl+Shift+2", "when": "workspace" },
+      { "command": "run-slot-3", "key": "Ctrl+Shift+3", "when": "workspace" },
+      { "command": "run-slot-4", "key": "Ctrl+Shift+4", "when": "workspace" },
+      { "command": "run-slot-5", "key": "Ctrl+Shift+5", "when": "workspace" },
+      { "command": "run-slot-6", "key": "Ctrl+Shift+6", "when": "workspace" },
+      { "command": "run-slot-7", "key": "Ctrl+Shift+7", "when": "workspace" },
+      { "command": "run-slot-8", "key": "Ctrl+Shift+8", "when": "workspace" },
+      { "command": "insert-slot-1", "key": "Mod+Alt+Shift+1", "when": "workspace" },
+      { "command": "insert-slot-2", "key": "Mod+Alt+Shift+2", "when": "workspace" },
+      { "command": "insert-slot-3", "key": "Mod+Alt+Shift+3", "when": "workspace" },
+      { "command": "insert-slot-4", "key": "Mod+Alt+Shift+4", "when": "workspace" },
+      { "command": "insert-slot-5", "key": "Mod+Alt+Shift+5", "when": "workspace" },
+      { "command": "insert-slot-6", "key": "Mod+Alt+Shift+6", "when": "workspace" },
+      { "command": "insert-slot-7", "key": "Mod+Alt+Shift+7", "when": "workspace" },
+      { "command": "insert-slot-8", "key": "Mod+Alt+Shift+8", "when": "workspace" },
+      { "command": "target-prev", "key": "Mod+Alt+Comma", "when": "workspace" },
+      { "command": "target-next", "key": "Mod+Alt+Period", "when": "workspace" },
+      { "command": "select-target-1", "key": "Mod+Alt+1", "when": "workspace" },
+      { "command": "select-target-2", "key": "Mod+Alt+2", "when": "workspace" },
+      { "command": "select-target-3", "key": "Mod+Alt+3", "when": "workspace" },
+      { "command": "select-target-4", "key": "Mod+Alt+4", "when": "workspace" },
+      { "command": "select-target-5", "key": "Mod+Alt+5", "when": "workspace" },
+      { "command": "select-target-6", "key": "Mod+Alt+6", "when": "workspace" },
+      { "command": "select-target-7", "key": "Mod+Alt+7", "when": "workspace" },
+      { "command": "select-target-8", "key": "Mod+Alt+8", "when": "workspace" }
+    ],
+    "statusBarItems": [
+      { "id": "slot-1", "text": "", "tone": "neutral", "tooltip": "Quick Prompts Slot 1", "command": "run-slot-1" },
+      { "id": "slot-2", "text": "", "tone": "neutral", "tooltip": "Quick Prompts Slot 2", "command": "run-slot-2" },
+      { "id": "slot-3", "text": "", "tone": "neutral", "tooltip": "Quick Prompts Slot 3", "command": "run-slot-3" },
+      { "id": "slot-4", "text": "", "tone": "neutral", "tooltip": "Quick Prompts Slot 4", "command": "run-slot-4" },
+      { "id": "slot-5", "text": "", "tone": "neutral", "tooltip": "Quick Prompts Slot 5", "command": "run-slot-5" },
+      { "id": "slot-6", "text": "", "tone": "neutral", "tooltip": "Quick Prompts Slot 6", "command": "run-slot-6" },
+      { "id": "slot-7", "text": "", "tone": "neutral", "tooltip": "Quick Prompts Slot 7", "command": "run-slot-7" },
+      { "id": "slot-8", "text": "", "tone": "neutral", "tooltip": "Quick Prompts Slot 8", "command": "run-slot-8" }
+    ],
+    "events": [
+      { "on": "workspace.changed" },
+      { "on": "agent.status.changed" }
+    ],
+    "settings": [
+      {
+        "key": "syncFilePath",
+        "title": "Sync JSON File Path",
+        "description": "Optional path (e.g. ~/.config/orca-quick-prompts/snippets.json) to sync snippets across machines.",
+        "type": "string",
+        "default": "",
+        "placeholder": "~/.config/orca-quick-prompts/snippets.json"
+      },
+      {
+        "key": "steerRunningChat",
+        "title": "Steer Running Native Chat (--now)",
+        "description": "When a Native Chat is working, steer the running turn instead of queueing behind it.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "composeOnlyMode",
+        "title": "Compose / Insert Mode (Append Without Sending)",
+        "description": "When enabled, Send snippets insert into the terminal or copy for Native Chat instead of sending immediately, so you can append to your current draft.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "autoSelectRecentMultiTab",
+        "title": "Auto-send to Most Recent Tab on Multi-Tab Workspaces",
+        "description": "When a workspace has 2+ open chats/terminals and no tab is pinned, automatically send to the most recently active tab instead of asking you to pick one.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "showStatusBarPins",
+        "title": "Show Pinned Snippets in Bottom Status Bar",
+        "description": "Display pinned snippets (up to 8) as buttons in Orca's bottom status bar. Turn off to hide status bar buttons while keeping your pins and shortcuts.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "statusBarMaxLength",
+        "title": "Status Bar Label Max Length",
+        "description": "Maximum characters shown per pinned status bar button.",
+        "type": "integer",
+        "default": 14,
+        "minimum": 4,
+        "maximum": 32
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" },
+    { "kind": "agent:read" },
+    { "kind": "terminal:send" },
+    { "kind": "storage:own" },
+    { "kind": "settings:own" },
+    { "kind": "notifications:show" }
+  ]
+}

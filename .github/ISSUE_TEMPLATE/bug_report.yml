@@ -1,0 +1,55 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Quick Prompts
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Briefly describe what went wrong and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a workspace with ...
+        2. Click snippet ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - macOS
+        - Windows
+        - Linux
+    validations:
+      required: true
+  - type: dropdown
+    id: target
+    attributes:
+      label: Target Type
+      options:
+        - Local Native Chat
+        - Local Terminal
+        - Paired Remote Native Chat
+        - Paired Remote Terminal
+        - Sidebar / Status Bar UI
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Orca & Plugin Version
+      placeholder: "e.g. Orca 1.4.304, Quick Prompts v1.0.0"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Plugin Logs (optional)
+      description: Run `orca plugin logs --plugin yohangwak.quick-prompts` (or `local.quick-prompts`) and paste relevant lines.
+      render: text

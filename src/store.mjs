@@ -1,0 +1,458 @@
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { DEFAULT_SAMPLES, resolveLocale } from './i18n.mjs'
+
+export const STORAGE_KEY = 'quick_prompts_data_v1'
+export const MAX_PINNED_SLOTS = 8
+
+export const VALID_TONES = new Set(['neutral', 'accent', 'success', 'warning', 'danger'])
+export const MAX_CUSTOM_EMOJIS = 24
+export const MAX_CUSTOM_COLORS = 16
+
+export const EMOJI_SHORTCODES = {
+  rocket: '🚀',
+  zap: '⚡',
+  lightning: '⚡',
+  check: '✅',
+  white_check_mark: '✅',
+  outbox: '📤',
+  inbox: '📥',
+  bulb: '💡',
+  idea: '💡',
+  mag: '🔍',
+  search: '🔍',
+  fire: '🔥',
+  test_tube: '🧪',
+  test: '🧪',
+  star: '⭐',
+  sparkles: '✨',
+  tada: '🎉',
+  party: '🎉',
+  bug: '🐛',
+  wrench: '🔧',
+  tools: '🛠️',
+  hammer: '🔨',
+  gear: '⚙️',
+  memo: '📝',
+  pencil: '✏️',
+  clipboard: '📋',
+  pin: '📌',
+  pushpin: '📌',
+  folder: '📁',
+  package: '📦',
+  ship: '🚢',
+  broom: '🧹',
+  trash: '🗑️',
+  lock: '🔒',
+  unlock: '🔓',
+  key: '🔑',
+  shield: '🛡️',
+  warning: '⚠️',
+  x: '❌',
+  no: '🚫',
+  stop: '🛑',
+  bell: '🔔',
+  clock: '⏰',
+  hourglass: '⏳',
+  eyes: '👀',
+  brain: '🧠',
+  robot: '🤖',
+  heart: '❤️',
+  thumbsup: '👍',
+  '+1': '👍',
+  100: '💯',
+  dart: '🎯',
+  target: '🎯',
+  flag: '🚩',
+  bookmark: '🔖',
+  link: '🔗',
+  globe: '🌐',
+  laptop: '💻',
+  terminal: '🖥️',
+  coffee: '☕',
+  wave: '👋',
+  pray: '🙏',
+  thinking: '🤔',
+  ok: '👌',
+  recycle: '♻️',
+  refresh: '🔄',
+  arrow_up: '⬆️',
+  arrow_right: '➡️',
+  play: '▶️',
+  pause: '⏸️',
+  books: '📚',
+  art: '🎨',
+  crown: '👑',
+  gem: '💎',
+  trophy: '🏆',
+  chat: '💬',
+  question: '❓',
+  exclamation: '❗'
+}
+
+export function normalizeHexColor(raw) {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim().replace(/^#/, '')
+  if (/^[0-9a-f]{3}$/i.test(trimmed)) {
+    const expanded = trimmed
+      .split('')
+      .map((c) => c + c)
+      .join('')
+      .toUpperCase()
+    return `#${expanded}`
+  }
+  if (/^[0-9a-f]{6}$/i.test(trimmed)) {
+    return `#${trimmed.toUpperCase()}`
+  }
+  return null
+}
+
+export function normalizeTone(raw) {
+  if (typeof raw !== 'string') return 'neutral'
+  const trimmed = raw.trim()
+  if (VALID_TONES.has(trimmed)) return trimmed
+  const hex = normalizeHexColor(trimmed)
+  return hex || 'neutral'
+}
+
+export function toneToStatusBarTone(tone) {
+  if (VALID_TONES.has(tone)) return tone
+  const hex = normalizeHexColor(tone)
+  if (!hex) return 'neutral'
+  const r = parseInt(hex.slice(1, 3), 16) / 255
+  const g = parseInt(hex.slice(3, 5), 16) / 255
+  const b = parseInt(hex.slice(5, 7), 16) / 255
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const l = (max + min) / 2
+  const d = max - min
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1))
+  if (s < 0.18) {
+    return l >= 0.72 ? 'accent' : 'neutral'
+  }
+  let h = 0
+  if (d !== 0) {
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60
+    else if (max === g) h = ((b - r) / d + 2) * 60
+    else h = ((r - g) / d + 4) * 60
+  }
+  if (h <= 20 || h >= 325) return 'danger'
+  if (h <= 70) return 'warning'
+  if (h <= 175) return 'success'
+  return 'accent'
+}
+
+export function parseEmojiInput(raw) {
+  if (typeof raw !== 'string') return ''
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+
+  // 1. Shortcode (:rocket: or rocket)
+  const scMatch = trimmed.match(/^:?([a-z0-9_+-]+):?$/i)
+  if (scMatch) {
+    const mapped = EMOJI_SHORTCODES[scMatch[1].toLowerCase()]
+    if (mapped) return mapped
+  }
+
+  // 2. Unicode hex codepoint sequence (U+1F680, 1F680, 0x1F680, \u{1F680}, 1F6E0 FE0F)
+  const tokens = trimmed.split(/[\s,_-]+/).filter(Boolean)
+  if (tokens.length > 0 && tokens.length <= 6) {
+    let explicitPrefix = false
+    const points = []
+    let allHex = true
+    for (const tok of tokens) {
+      const m = tok.match(/^(?:\\u\{([0-9a-f]{2,6})\}|(?:u\+|0x)([0-9a-f]{2,6})|([0-9a-f]{4,6}))$/i)
+      if (!m) {
+        allHex = false
+        break
+      }
+      if (m[1] || m[2]) explicitPrefix = true
+      const hexStr = m[1] || m[2] || m[3]
+      const cp = parseInt(hexStr, 16)
+      if (!Number.isFinite(cp) || cp < 0x80 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+        allHex = false
+        break
+      }
+      points.push(cp)
+    }
+    if (allHex && points.length > 0) {
+      const first = points[0]
+      const isLikelyEmoji =
+        (first >= 0x1f000 && first <= 0x1faff) || (first >= 0x203c && first <= 0x3299)
+      if (explicitPrefix || isLikelyEmoji) {
+        try {
+          return String.fromCodePoint(...points).slice(0, 16)
+        } catch {
+          // Fall through
+        }
+      }
+    }
+  }
+
+  // 3. Direct emoji / non-ASCII glyph
+  if (/^[a-z0-9_\s:+-]+$/i.test(trimmed)) return ''
+  return trimmed.slice(0, 16)
+}
+
+export function normalizeIcon(raw) {
+  return parseEmojiInput(raw)
+}
+
+export function createDefaultState(lang = 'en') {
+  const now = Date.now()
+  const locale = resolveLocale(lang)
+  const sample = DEFAULT_SAMPLES[locale] || DEFAULT_SAMPLES.en
+  return {
+    version: 1,
+    updatedAt: now,
+    ui: {
+      viewMode: 'tile',
+      smartTop: true,
+      collapsedFolders: [],
+      customEmojis: [],
+      customColors: []
+    },
+    folders: sample.folders.map((f) => ({ id: f.id, name: f.name })),
+    snippets: (() => {
+      let nextPinSlot = 1
+      return sample.snippets.map((s) => {
+        const pinned = Boolean(s.pinned) && nextPinSlot <= MAX_PINNED_SLOTS
+        const pinSlot = pinned ? nextPinSlot++ : null
+        return {
+          id: s.id,
+          label: s.label,
+          text: s.text,
+          folderId: s.folderId,
+          scope: 'global',
+          projectName: null,
+          mode: 'send',
+          pinned,
+          pinSlot,
+          confirm: false,
+          icon: '',
+          tone: s.tone || 'neutral',
+          useCount: 0,
+          lastUsedAt: 0
+        }
+      })
+    })()
+  }
+}
+
+export function normalizeState(raw, lang = 'en') {
+  if (!raw || typeof raw !== 'object') {
+    return createDefaultState(lang)
+  }
+  const folders = Array.isArray(raw.folders) && raw.folders.length > 0
+    ? raw.folders
+        .filter((f) => f && typeof f.id === 'string' && typeof f.name === 'string' && f.name.trim())
+        .map((f) => ({ id: f.id.trim(), name: f.name.trim().slice(0, 40) }))
+    : createDefaultState(lang).folders
+
+  const folderIds = new Set(folders.map((f) => f.id))
+  const fallbackFolderId = folders[0].id
+
+  const rawSnippets = Array.isArray(raw.snippets)
+    ? raw.snippets
+        .filter((s) => s && typeof s.id === 'string' && typeof s.text === 'string' && s.text.trim())
+        .map((s) => {
+          const mode = s.mode === 'insert' || s.mode === 'copy' ? s.mode : 'send'
+          const scope = s.scope === 'project' && typeof s.projectName === 'string' && s.projectName.trim()
+            ? 'project'
+            : 'global'
+          const rawSlot = Number.isInteger(s.pinSlot) && s.pinSlot >= 1 && s.pinSlot <= MAX_PINNED_SLOTS
+            ? s.pinSlot
+            : null
+          return {
+            id: s.id.trim(),
+            label: (typeof s.label === 'string' && s.label.trim() ? s.label.trim() : s.text.trim().slice(0, 20)).slice(0, 48),
+            text: s.text.slice(0, 4000),
+            folderId: folderIds.has(s.folderId) ? s.folderId : fallbackFolderId,
+            scope,
+            projectName: scope === 'project' ? s.projectName.trim().slice(0, 120) : null,
+            mode,
+            pinned: Boolean(s.pinned),
+            pinSlot: Boolean(s.pinned) ? rawSlot : null,
+            confirm: Boolean(s.confirm),
+            icon: normalizeIcon(s.icon),
+            tone: normalizeTone(s.tone),
+            useCount: Number.isFinite(s.useCount) && s.useCount >= 0 ? Math.floor(s.useCount) : 0,
+            lastUsedAt: Number.isFinite(s.lastUsedAt) && s.lastUsedAt >= 0 ? Math.floor(s.lastUsedAt) : 0
+          }
+        })
+    : createDefaultState(lang).snippets
+
+  // Preserve explicit pinSlot (1..8) without shifting; migrate legacy pins into lowest free slots
+  const globalUsedSlots = new Set()
+  const projectUsedSlots = new Map()
+  const isSlotFree = (scope, projectName, slot) => {
+    if (globalUsedSlots.has(slot)) return false
+    if (scope === 'global') {
+      for (const used of projectUsedSlots.values()) {
+        if (used.has(slot)) return false
+      }
+      return true
+    }
+    const projSet = projectUsedSlots.get(projectName)
+    return !projSet || !projSet.has(slot)
+  }
+  const claimSlot = (scope, projectName, slot) => {
+    if (scope === 'global') {
+      globalUsedSlots.add(slot)
+      return
+    }
+    let projSet = projectUsedSlots.get(projectName)
+    if (!projSet) {
+      projSet = new Set()
+      projectUsedSlots.set(projectName, projSet)
+    }
+    projSet.add(slot)
+  }
+
+  const assignedSlot = new Map()
+  // Pass 1: honor valid explicit pinSlot
+  for (const s of rawSnippets) {
+    if (!s.pinned || s.pinSlot === null) continue
+    if (isSlotFree(s.scope, s.projectName, s.pinSlot)) {
+      claimSlot(s.scope, s.projectName, s.pinSlot)
+      assignedSlot.set(s.id, s.pinSlot)
+    }
+  }
+  // Pass 2: assign lowest free slot to legacy/conflicting pins (project first to match legacy order)
+  const needsSlot = [
+    ...rawSnippets.filter((s) => s.pinned && !assignedSlot.has(s.id) && s.scope === 'project'),
+    ...rawSnippets.filter((s) => s.pinned && !assignedSlot.has(s.id) && s.scope === 'global')
+  ]
+  for (const s of needsSlot) {
+    let found = null
+    for (let slot = 1; slot <= MAX_PINNED_SLOTS; slot++) {
+      if (isSlotFree(s.scope, s.projectName, slot)) {
+        found = slot
+        break
+      }
+    }
+    if (found !== null) {
+      claimSlot(s.scope, s.projectName, found)
+      assignedSlot.set(s.id, found)
+    }
+  }
+
+  const snippets = rawSnippets.map((s) => {
+    const slot = s.pinned ? (assignedSlot.get(s.id) ?? null) : null
+    return {
+      ...s,
+      pinned: slot !== null,
+      pinSlot: slot
+    }
+  })
+
+  const uiRaw = raw.ui && typeof raw.ui === 'object' ? raw.ui : {}
+  const customEmojis = []
+  const seenEmojis = new Set()
+  if (Array.isArray(uiRaw.customEmojis)) {
+    for (const item of uiRaw.customEmojis) {
+      const icon = normalizeIcon(item)
+      if (icon && !seenEmojis.has(icon)) {
+        seenEmojis.add(icon)
+        customEmojis.push(icon)
+        if (customEmojis.length >= MAX_CUSTOM_EMOJIS) break
+      }
+    }
+  }
+  const customColors = []
+  const seenColors = new Set()
+  if (Array.isArray(uiRaw.customColors)) {
+    for (const item of uiRaw.customColors) {
+      const hex = normalizeHexColor(item)
+      if (hex && !seenColors.has(hex)) {
+        seenColors.add(hex)
+        customColors.push(hex)
+        if (customColors.length >= MAX_CUSTOM_COLORS) break
+      }
+    }
+  }
+  return {
+    version: 1,
+    updatedAt: Number.isFinite(raw.updatedAt) ? raw.updatedAt : Date.now(),
+    ui: {
+      viewMode: uiRaw.viewMode === 'list' ? 'list' : 'tile',
+      smartTop: uiRaw.smartTop !== false,
+      collapsedFolders: Array.isArray(uiRaw.collapsedFolders)
+        ? uiRaw.collapsedFolders.filter((id) => typeof id === 'string')
+        : [],
+      customEmojis,
+      customColors
+    },
+    folders,
+    snippets
+  }
+}
+
+export function resolveSyncPath(rawPath) {
+  if (typeof rawPath !== 'string') return null
+  const trimmed = rawPath.trim()
+  if (!trimmed) return null
+  if (trimmed === '~') return os.homedir()
+  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    return path.join(os.homedir(), trimmed.slice(2))
+  }
+  return path.resolve(trimmed)
+}
+
+export function readSyncFile(rawPath) {
+  const filePath = resolveSyncPath(rawPath)
+  if (!filePath) return null
+  try {
+    const stat = statSync(filePath)
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8'))
+    const normalized = normalizeState(parsed)
+    return { state: normalized, mtimeMs: stat.mtimeMs, filePath }
+  } catch {
+    return null
+  }
+}
+
+export function writeSyncFile(rawPath, state) {
+  const filePath = resolveSyncPath(rawPath)
+  if (!filePath) return { synced: false, filePath: null }
+  mkdirSync(path.dirname(filePath), { recursive: true })
+  writeFileSync(filePath, JSON.stringify(state, null, 2) + '\n', 'utf8')
+  return { synced: true, filePath }
+}
+
+export function resolvePinnedSlots(snippets, activeProjectName = null) {
+  const slots = Array(MAX_PINNED_SLOTS).fill(null)
+  if (!Array.isArray(snippets)) return slots
+  const visible = snippets.filter(
+    (s) =>
+      s &&
+      s.pinned &&
+      (s.scope === 'global' || (activeProjectName && s.scope === 'project' && s.projectName === activeProjectName))
+  )
+  const unassigned = []
+  for (const s of visible) {
+    if (Number.isInteger(s.pinSlot) && s.pinSlot >= 1 && s.pinSlot <= MAX_PINNED_SLOTS && !slots[s.pinSlot - 1]) {
+      slots[s.pinSlot - 1] = s
+    } else {
+      unassigned.push(s)
+    }
+  }
+  const orderedUnassigned = [
+    ...unassigned.filter((s) => s.scope === 'project'),
+    ...unassigned.filter((s) => s.scope === 'global')
+  ]
+  for (const s of orderedUnassigned) {
+    const emptyIdx = slots.findIndex((x) => x === null)
+    if (emptyIdx === -1) break
+    slots[emptyIdx] = s
+  }
+  return slots
+}
+
+export function renderTemplate(text, vars) {
+  return text.replace(/\{\{\s*(branch|workspace|clipboard)\s*\}\}/gi, (_match, key) => {
+    const lower = key.toLowerCase()
+    return vars[lower] ?? ''
+  })
+}

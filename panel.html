@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Quick Prompts</title>
+  <link rel="stylesheet" href="panel.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- Top target selector bar -->
+    <header id="targetBar" class="target-bar">
+      <div class="target-select-wrap">
+        <span id="targetKindBadge" class="target-badge">Auto</span>
+        <span id="targetAgentIcon" class="target-agent-icon hidden"></span>
+        <span id="targetHeaderLabel" class="target-header-label hidden"></span>
+        <span id="targetSingleLabel" class="target-single-label"></span>
+      </div>
+      <button id="composeToggleBtn" class="icon-btn steer-btn compose-btn" type="button" aria-pressed="false" data-i18n="composeBtn" data-i18n-title="composeOffTitle" title="Compose / insert mode (append without sending)">
+        Append
+      </button>
+      <button id="steerToggleBtn" class="icon-btn steer-btn" type="button" data-i18n="steerBtn" data-i18n-title="steerOffTitle" title="Steer running Native Chat (--now)">
+        Steer
+      </button>
+      <button id="refreshTargetsBtn" class="icon-btn icon-only" type="button" data-i18n-title="refreshTargets" title="Refresh targets" aria-label="Refresh targets">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+      </button>
+    </header>
+
+    <!-- 1-click tab chips when 2+ sessions are open -->
+    <div id="targetChips" class="target-chips hidden" role="group" aria-label="Open sessions"></div>
+
+    <!-- Search + Toolbar -->
+    <div class="toolbar">
+      <input id="searchInput" class="search-input" type="search" data-i18n-placeholder="searchPlaceholder" placeholder="Search snippets" />
+      <div class="toolbar-actions">
+        <div class="seg-mini" role="group" aria-label="View mode">
+          <button id="viewTileBtn" class="seg-btn active" type="button" data-i18n="viewTile" data-i18n-title="viewTileTitle" title="Tile view (trackpad-friendly)">Tiles</button>
+          <button id="viewListBtn" class="seg-btn" type="button" data-i18n="viewList" data-i18n-title="viewListTitle" title="List view (preview + actions)">List</button>
+        </div>
+        <button id="pinFilterBtn" class="icon-btn with-icon pin-filter-btn" type="button" aria-pressed="false" data-i18n-title="pinFilterTitle" title="Show pinned snippets only (slot 1–8 order)">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+          <span data-i18n="pinFilterBtn">Pins</span>
+        </button>
+        <button id="settingsBtn" class="icon-btn with-icon" type="button" data-i18n-title="settingsTitle" title="Settings, folders, sync, shortcuts">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span data-i18n="settingsBtn">Settings</span>
+        </button>
+        <button id="addSnippetBtn" class="primary-btn" type="button" data-i18n="addBtn">+ Add</button>
+      </div>
+    </div>
+
+    <!-- Main snippet list/tiles -->
+    <main id="contentArea" class="content-area"></main>
+
+    <!-- Footer -->
+    <footer class="footer-bar">
+      <span id="footerHint" class="footer-hint">⌥⌘Y Toggle · ⌥⌘1–8 Pins</span>
+      <span id="pinSummary" class="pin-summary">📌 0/8</span>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="cardTooltip" class="card-tooltip" role="tooltip" aria-hidden="true">
+    <div id="cardTooltipText" class="card-tooltip-text"></div>
+    <div id="cardTooltipMeta" class="card-tooltip-meta"></div>
+  </div>
+
+  <!-- Add / Edit Snippet Modal -->
+  <div id="snippetModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="snippetModalTitle">Add Snippet</h2>
+        <button id="closeSnippetModalBtn" class="icon-btn" type="button" aria-label="Close">✕</button>
+      </div>
+      <form id="snippetForm" class="modal-form">
+        <div class="modal-body">
+          <input type="hidden" id="fSnippetId" />
+
+          <label class="field">
+            <span data-i18n="fieldLabel">Short label (shown on tile &amp; status bar)</span>
+            <input id="fLabel" type="text" maxlength="48" data-i18n-placeholder="fieldLabelPh" placeholder="e.g. Proceed as suggested" required />
+          </label>
+
+          <label class="field">
+            <div class="field-row">
+              <span data-i18n="fieldText">Text to send</span>
+              <div class="var-chips">
+                <button type="button" class="var-chip" data-var="{{branch}}" data-i18n="varBranch" data-i18n-title="varBranchTitle" title="Insert {{branch}} (current git branch)">+branch</button>
+                <button type="button" class="var-chip" data-var="{{workspace}}" data-i18n="varWorkspace" data-i18n-title="varWorkspaceTitle" title="Insert {{workspace}} (current workspace name)">+workspace</button>
+                <button type="button" class="var-chip" data-var="{{clipboard}}" data-i18n="varClipboard" data-i18n-title="varClipboardTitle" title="Insert {{clipboard}} (current clipboard text)">+clipboard</button>
+              </div>
+            </div>
+            <textarea id="fText" rows="3" maxlength="4000" data-i18n-placeholder="fieldTextPh" placeholder="e.g. Proceed with all your recommendations." required></textarea>
+          </label>
+
+        <div class="field">
+          <span data-i18n="fieldIcon">Emoji (optional)</span>
+          <input type="hidden" id="fIcon" />
+          <div id="emojiPresets" class="emoji-presets" role="group" aria-label="Emoji presets"></div>
+          <div id="customEmojiBar" class="custom-add-bar hidden">
+            <span id="customEmojiPreview" class="custom-emoji-preview">?</span>
+            <input id="customEmojiInput" type="text" maxlength="32" data-i18n-placeholder="customEmojiPh" placeholder="Emoji, U+1F3AF, or :tada:" />
+            <button id="addCustomEmojiBtn" class="secondary-btn compact-btn" type="button" data-i18n="addCompactBtn">Add</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span data-i18n="fieldTone">Accent color</span>
+          <input type="hidden" id="fTone" value="neutral" />
+          <div id="toneSwatches" class="tone-swatches" role="group" aria-label="Accent color"></div>
+          <div id="customColorBar" class="custom-add-bar hidden">
+            <input id="customColorPicker" class="color-well" type="color" value="#3B82F6" aria-label="Pick color" />
+            <input id="customColorInput" type="text" maxlength="16" placeholder="#3B82F6" />
+            <button id="addCustomColorBtn" class="secondary-btn compact-btn" type="button" data-i18n="addCompactBtn">Add</button>
+          </div>
+          <p id="customColorNote" class="mini-note hidden" data-i18n="customColorNote">
+            Custom hex applies to sidebar cards; status bar maps to the closest of Orca's 5 tones.
+          </p>
+        </div>
+
+        <div class="field">
+          <span data-i18n="fieldFolder">Folder</span>
+          <input type="hidden" id="fFolder" />
+          <div id="folderChips" class="opt-chips" role="group" aria-label="Folder"></div>
+        </div>
+
+        <div class="field">
+          <span data-i18n="fieldScope">Scope</span>
+          <input type="hidden" id="fScope" value="global" />
+          <div id="scopeChips" class="opt-chips" role="group" aria-label="Scope"></div>
+        </div>
+
+        <div class="field">
+          <span data-i18n="fieldMode">Click action</span>
+          <input type="hidden" id="fMode" value="send" />
+          <div id="modeChips" class="opt-chips" role="group" aria-label="Click action"></div>
+        </div>
+
+          <div class="check-stack">
+            <label class="check-row">
+              <input id="fPinned" type="checkbox" />
+              <span class="inline-ico pin-ico" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg></span>
+              <span data-i18n="fieldPinned">Pin to status bar (max 8)</span>
+            </label>
+            <div id="pinSlotRow" class="pin-slot-row hidden">
+              <span id="pinSlotLabel" class="pin-slot-label">Pin order</span>
+              <input type="hidden" id="fPinPos" value="" />
+              <div id="pinSlotChips" class="pin-slot-chips" role="group" aria-label="Pin slot order"></div>
+              <div id="pinSlotHint" class="pin-slot-hint"></div>
+            </div>
+            <label class="check-row">
+              <input id="fConfirm" type="checkbox" />
+              <span class="inline-ico danger-ico" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+              <span data-i18n="fieldConfirm">Misclick guard (2 clicks)</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="modal-foot">
+          <button id="deleteSnippetBtn" class="danger-btn hidden" type="button" data-i18n="deleteBtn">Delete</button>
+          <div class="spacer"></div>
+          <button id="cancelSnippetBtn" class="secondary-btn" type="button" data-i18n="cancelBtn">Cancel</button>
+          <button id="saveSnippetBtn" class="primary-btn" type="submit">Save (⌘↵)</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Settings / Folders / Sync Modal -->
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal settings-modal">
+      <div class="modal-head">
+        <h2 data-i18n="settingsModalTitle">Settings</h2>
+        <button id="closeSettingsModalBtn" class="icon-btn" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+        <button
+          id="settingsTabBtnGeneral"
+          class="settings-tab active"
+          type="button"
+          role="tab"
+          aria-selected="true"
+          aria-controls="settingsPanelGeneral"
+          data-settings-tab="general"
+          data-i18n="tabGeneral"
+        >General</button>
+        <button
+          id="settingsTabBtnFolders"
+          class="settings-tab"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="settingsPanelFolders"
+          data-settings-tab="folders"
+          data-i18n="tabFolders"
+        >Folders</button>
+        <button
+          id="settingsTabBtnShortcuts"
+          class="settings-tab"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="settingsPanelShortcuts"
+          data-settings-tab="shortcuts"
+          data-i18n="tabShortcuts"
+        >Shortcuts</button>
+        <button
+          id="settingsTabBtnSync"
+          class="settings-tab"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="settingsPanelSync"
+          data-settings-tab="sync"
+          data-i18n="tabSync"
+        >Sync</button>
+      </div>
+      <div class="modal-body settings-modal-body">
+        <div id="settingsPanelGeneral" class="settings-tabpanel" role="tabpanel" aria-labelledby="settingsTabBtnGeneral" data-settings-panel="general">
+          <section class="settings-sec">
+            <h3 data-i18n="secBehavior">Send &amp; Display</h3>
+            <label class="check-row">
+              <input id="autoMultiTabCheck" type="checkbox" />
+              <span data-i18n="autoMultiTabLabel">Auto-send to most recent tab when 2+ tabs are open</span>
+            </label>
+            <p class="help-text" data-i18n="autoMultiTabHelp">
+              Skips picking a tab on multi-tab workspaces and sends to the most recently active chat. Turn off to avoid accidental sends when another tab replies in the background.
+            </p>
+            <p id="activeTabRoadmapNote" class="info-note"></p>
+            <label class="check-row">
+              <input id="showStatusBarPinsCheck" type="checkbox" />
+              <span class="inline-ico pin-ico" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg></span>
+              <span data-i18n="showStatusBarPinsLabel">Show pinned snippets in bottom status bar</span>
+            </label>
+            <p class="help-text" data-i18n="showStatusBarPinsHelp">
+              Hides bottom status bar buttons while keeping your pins and shortcuts. To remove just one, hover its card and click 📌 to unpin.
+            </p>
+            <label class="check-row">
+              <input id="smartTopCheck" type="checkbox" />
+              <span class="inline-ico flame-ico" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg></span>
+              <span data-i18n="smartTopLabel">Show Most Used section at top (up to 3)</span>
+            </label>
+          </section>
+
+          <section class="settings-sec settings-about">
+            <div class="sec-head-row">
+              <h3 data-i18n="secFeedback">Feedback &amp; Open Source</h3>
+              <span id="pluginVersionBadge" class="version-pill"></span>
+            </div>
+            <div class="btn-row">
+              <button id="bugReportBtn" class="secondary-btn" type="button" data-i18n="bugReportBtn">🐛 Bug Report</button>
+              <button id="featureRequestBtn" class="secondary-btn" type="button" data-i18n="featureRequestBtn">💡 Feature Request</button>
+              <button id="githubRepoBtn" class="secondary-btn" type="button">GitHub</button>
+            </div>
+          </section>
+        </div>
+
+        <div id="settingsPanelFolders" class="settings-tabpanel hidden" role="tabpanel" aria-labelledby="settingsTabBtnFolders" data-settings-panel="folders">
+          <section class="settings-sec">
+            <h3 data-i18n="secFolders">Folders</h3>
+            <div id="folderManagerList" class="folder-mgr-list"></div>
+            <div class="inline-add">
+              <input id="newFolderName" type="text" maxlength="40" data-i18n-placeholder="newFolderPh" placeholder="New folder name" />
+              <button id="addFolderBtn" class="secondary-btn" type="button" data-i18n="addFolderBtn">Add folder</button>
+            </div>
+          </section>
+        </div>
+
+        <div id="settingsPanelShortcuts" class="settings-tabpanel hidden" role="tabpanel" aria-labelledby="settingsTabBtnShortcuts" data-settings-panel="shortcuts">
+          <section class="settings-sec">
+            <h3 data-i18n="secShortcuts">Shortcuts &amp; Customization</h3>
+            <div id="shortcutsHelpText" class="shortcuts-help-wrap"></div>
+          </section>
+        </div>
+
+        <div id="settingsPanelSync" class="settings-tabpanel hidden" role="tabpanel" aria-labelledby="settingsTabBtnSync" data-settings-panel="sync">
+          <section class="settings-sec">
+            <h3 data-i18n="secSync">Multi-Machine Sync &amp; Backup</h3>
+            <label class="field">
+              <span data-i18n="syncPathLabel">Sync JSON file path (optional, ~ or absolute path)</span>
+              <div class="inline-add">
+                <input id="syncPathInput" type="text" placeholder="~/.config/orca-quick-prompts/snippets.json" />
+                <button id="saveSyncPathBtn" class="secondary-btn" type="button" data-i18n="applyBtn">Apply</button>
+              </div>
+            </label>
+            <div class="btn-row">
+              <button id="syncNowBtn" class="secondary-btn" type="button" data-i18n="syncNowBtn">Sync now</button>
+              <button id="exportJsonBtn" class="secondary-btn" type="button" data-i18n="exportJsonBtn">Export JSON</button>
+              <button id="importJsonBtn" class="secondary-btn" type="button" data-i18n="importJsonBtn">Import JSON</button>
+              <input id="importFileInput" type="file" accept=".json,application/json" class="hidden" />
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="locales.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>
