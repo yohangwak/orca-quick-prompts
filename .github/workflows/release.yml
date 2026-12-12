@@ -66,6 +66,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
+          PREV_TAG="$(git tag --sort=-v:refname | head -n 1 || true)"
+          if [ -n "${PREV_TAG}" ]; then
+            COMMITS="$(git log "${PREV_TAG}..${GITHUB_SHA}" --no-merges --pretty=format:'- %s (%h)')"
+            CHANGELOG="https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${TAG}"
+          else
+            COMMITS="$(git log "${GITHUB_SHA}" --no-merges --pretty=format:'- %s (%h)')"
+            CHANGELOG=""
+          fi
+          NOTES_FILE="$(mktemp)"
+          {
+            echo "### Changes"
+            echo ""
+            if [ -n "${COMMITS}" ]; then
+              printf '%s\n' "${COMMITS}"
+            else
+              echo "- Release ${TAG}"
+            fi
+            if [ -n "${CHANGELOG}" ]; then
+              echo ""
+              echo "**Full Changelog**: ${CHANGELOG}"
+            fi
+          } > "${NOTES_FILE}"
           EXTRA_ARGS=()
           if [ "${{ steps.meta.outputs.prerelease }}" = "true" ]; then
             EXTRA_ARGS+=(--prerelease)
@@ -73,5 +95,5 @@ jobs:
           gh release create "${TAG}" \
             --target "${GITHUB_SHA}" \
             --title "Quick Prompts ${TAG}" \
-            --generate-notes \
+            --notes-file "${NOTES_FILE}" \
             "${EXTRA_ARGS[@]}"
