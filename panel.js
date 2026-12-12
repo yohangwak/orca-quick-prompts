@@ -23,6 +23,9 @@
   let targets = []
   let selectedTargetKey = 'auto'
   let effectiveTargetKey = null
+  let focusedTargetKey = null
+  let hostSupportsActiveAgent = false
+  let hostSupportsTabs = false
   let lastTargetsUpdatedAt = 0
   let lastTargetsRenderSig = ''
   let softRefreshInFlight = false
@@ -210,6 +213,11 @@
 
   function renderRoadmapNote() {
     if (!els.activeTabRoadmapNote) return
+    if (hostSupportsActiveAgent && hostSupportsTabs) {
+      els.activeTabRoadmapNote.classList.add('hidden')
+      return
+    }
+    els.activeTabRoadmapNote.classList.remove('hidden')
     const issueUrl = 'https://github.com/stablyai/orca/issues/55425'
     const prUrl = 'https://github.com/stablyai/orca/pull/56974'
     const linkHtml =
@@ -992,6 +1000,7 @@
             const chatTargets = targets.filter((t) => t.kind === 'chat')
             const cliAgentTerms = targets.filter((t) => t.kind === 'terminal' && t.agent && t.agent !== 'terminal')
             if (chatTargets.length === 1 && cliAgentTerms.length === 0) return chatTargets[0].key
+            if (focusedTargetKey && targets.some((t) => t.key === focusedTargetKey)) return focusedTargetKey
             return autoMulti ? effectiveTargetKey : null
           }
           // Optimistic UI update so chip selection/deselection feels instant
@@ -3123,6 +3132,9 @@
       proj: payload?.workspace?.projectName || null,
       sel: payload?.selectedTargetKey || 'auto',
       eff: payload?.effectiveTargetKey || null,
+      foc: payload?.focusedTargetKey || null,
+      aa: Boolean(payload?.hostSupportsActiveAgent),
+      tabs: Boolean(payload?.hostSupportsTabs),
       list: (payload?.targets || []).map((t) => [t.key, t.kind, t.title, t.agent, t.state])
     })
   }
@@ -3133,12 +3145,19 @@
     const prevProj = workspace?.projectName || null
     const nextProj = payload.workspace?.projectName || null
     const projectChanged = prevProj !== nextProj
+    const prevCaps = `${hostSupportsActiveAgent}:${hostSupportsTabs}`
     const sig = targetsRenderSignature(payload)
 
     workspace = payload.workspace || null
     targets = payload.targets || []
     selectedTargetKey = payload.selectedTargetKey || 'auto'
     effectiveTargetKey = payload.effectiveTargetKey || null
+    focusedTargetKey = payload.focusedTargetKey || null
+    hostSupportsActiveAgent = Boolean(payload.hostSupportsActiveAgent)
+    hostSupportsTabs = Boolean(payload.hostSupportsTabs)
+    if (prevCaps !== `${hostSupportsActiveAgent}:${hostSupportsTabs}`) {
+      renderRoadmapNote()
+    }
 
     if (!forceFullRender && !projectChanged && sig === lastTargetsRenderSig) {
       return false

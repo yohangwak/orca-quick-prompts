@@ -70,9 +70,13 @@ export default async function activate(orca) {
   let panelVisible = false
   let cachedPluginKey = null
   const selectedTargetByWorkspace = new Map()
+  const manualOverrideByWorkspace = new Map()
+  const lastObservedActiveAgentSigByWorkspace = new Map()
+  const lastFocusedTargetKeyByWorkspace = new Map()
   const resolvedEnvByWorkspace = new Map()
   const resolvedRemoteWorktreeByWsId = new Map()
   const seenTargetOrderByWorkspace = new Map()
+  let loggedHostContextCapabilities = false
   let selectedTargetsLoaded = false
   let targetOrdersLoaded = false
   let targetsStateReadyPromise = null
@@ -557,11 +561,43 @@ export default async function activate(orca) {
     return false
   }
 
-  function computeTargetSelection(wsKey, targets) {
-    let savedKey = selectedTargetByWorkspace.get(wsKey) || 'auto'
-    const hasSavedTarget = savedKey !== 'auto' && targets.some((t) => t.key === savedKey)
-    const activeSavedKey = hasSavedTarget ? savedKey : 'auto'
+  function hasActiveAgentApi(ctx) {
+    return Boolean(ctx && Object.prototype.hasOwnProperty.call(ctx, 'activeAgent') && ctx.activeAgent !== undefined)
+  }
 
+  function activeAgentSignature(activeAgent) {
+    if (!activeAgent) return 'none'
+    return `${activeAgent.surface || ''}:${activeAgent.orcaSessionId || ''}:${activeAgent.terminalId || ''}`
+  }
+
+  function resolveFocusedTargetKey(activeAgent, targets) {
+    if (!activeAgent || !Array.isArray(targets) || targets.length === 0) return null
+    if (activeAgent.surface === 'chat') {
+      if (activeAgent.orcaSessionId) {
+        const hit = targets.find((t) => t.kind === 'chat' && t.id === activeAgent.orcaSessionId)
+        if (hit) return hit.key
+      }
+      return null
+    }
+    if (activeAgent.surface === 'terminal') {
+      if (activeAgent.terminalId) {
+        const hit = targets.find((t) => t.kind === 'terminal' && t.id === activeAgent.terminalId)
+        if (hit) return hit.key
+      }
+      if (activeAgent.orcaSessionId) {
+        const hit = targets.find(
+          (t) =>
+            t.kind === 'terminal' &&
+            (t.orcaSessionId === activeAgent.orcaSessionId || t.id === activeAgent.orcaSessionId)
+        )
+        if (hit) return hit.key
+      }
+      return null
+    }
+    return null
+  }
+
+  function computeTargetSelection(wsKey, targets, ctx = null) {
     const pickMostRecent = () => {
       let best = targets[0] || null
       for (const t of targets) {
@@ -576,6 +612,70 @@ export default async function activate(orca) {
     const cliAgentTerms = targets.filter((t) => t.kind === 'terminal' && t.agent && t.agent !== 'terminal')
     const singleChatWithPlainTerminals =
       chatTargets.length === 1 && cliAgentTerms.length === 0 ? chatTargets[0] : null
+    const hostSupportsTabs = Array.isArray(ctx?.tabs)
+
+    if (hasActiveAgentApi(ctx)) {
+      const nextSig = activeAgentSignature(ctx.activeAgent)
+      const prevSig = lastObservedActiveAgentSigByWorkspace.get(wsKey)
+      if (prevSig !== undefined && prevSig !== nextSig) {
+        manualOverrideByWorkspace.delete(wsKey)
+      }
+      lastObservedActiveAgentSigByWorkspace.set(wsKey, nextSig)
+
+      const focusedKey = resolveFocusedTargetKey(ctx.activeAgent, targets)
+      if (focusedKey) {
+        lastFocusedTargetKeyByWorkspace.set(wsKey, focusedKey)
+      }
+
+      const rawManual = manualOverrideByWorkspace.get(wsKey)
+      const validManualKey = rawManual && targets.some((t) => t.key === rawManual) ? rawManual : null
+      if (rawManual && !validManualKey) {
+        manualOverrideByWorkspace.delete(wsKey)
+      }
+
+      if (validManualKey) {
+        return {
+          selectedTargetKey: validManualKey,
+          effectiveTargetKey: validManualKey,
+          focusedTargetKey: focusedKey,
+          hostSupportsActiveAgent: true,
+          hostSupportsTabs
+        }
+      }
+
+      if (focusedKey) {
+        return {
+          selectedTargetKey: 'auto',
+          effectiveTargetKey: focusedKey,
+          focusedTargetKey: focusedKey,
+          hostSupportsActiveAgent: true,
+          hostSupportsTabs
+        }
+      }
+
+      const lastFocusedKey = lastFocusedTargetKeyByWorkspace.get(wsKey)
+      const lastFocusedTarget = lastFocusedKey ? targets.find((t) => t.key === lastFocusedKey) || null : null
+      const fallbackTarget =
+        targets.length === 1
+          ? targets[0]
+          : singleChatWithPlainTerminals
+            ? singleChatWithPlainTerminals
+            : settings.autoSelectRecentMultiTab
+              ? lastFocusedTarget || pickMostRecent()
+              : null
+
+      return {
+        selectedTargetKey: 'auto',
+        effectiveTargetKey: fallbackTarget ? fallbackTarget.key : null,
+        focusedTargetKey: null,
+        hostSupportsActiveAgent: true,
+        hostSupportsTabs
+      }
+    }
+
+    let savedKey = selectedTargetByWorkspace.get(wsKey) || 'auto'
+    const hasSavedTarget = savedKey !== 'auto' && targets.some((t) => t.key === savedKey)
+    const activeSavedKey = hasSavedTarget ? savedKey : 'auto'
 
     const autoTarget =
       targets.length === 1
@@ -593,7 +693,10 @@ export default async function activate(orca) {
 
     return {
       selectedTargetKey: activeSavedKey,
-      effectiveTargetKey: effectiveTarget ? effectiveTarget.key : null
+      effectiveTargetKey: effectiveTarget ? effectiveTarget.key : null,
+      focusedTargetKey: null,
+      hostSupportsActiveAgent: false,
+      hostSupportsTabs
     }
   }
 
@@ -607,6 +710,9 @@ export default async function activate(orca) {
       workspace: bundle.workspace || null,
       selectedTargetKey: bundle.selectedTargetKey || null,
       effectiveTargetKey: bundle.effectiveTargetKey || null,
+      focusedTargetKey: bundle.focusedTargetKey || null,
+      hostSupportsActiveAgent: Boolean(bundle.hostSupportsActiveAgent),
+      hostSupportsTabs: Boolean(bundle.hostSupportsTabs),
       targets: (bundle.targets || []).map((t) => ({
         key: t.key,
         kind: t.kind,
@@ -657,7 +763,33 @@ export default async function activate(orca) {
     }
   }
 
-  function sortTargetsStable(wsKey, targets) {
+  function findTabBarIndex(target, ctxTabs, claimedIndices) {
+    if (!Array.isArray(ctxTabs) || ctxTabs.length === 0) return -1
+    if (target.kind === 'chat') {
+      const idx = ctxTabs.findIndex(
+        (tab, i) => !claimedIndices.has(i) && tab?.kind === 'chat' && tab.orcaSessionId && tab.orcaSessionId === target.id
+      )
+      if (idx !== -1) return idx
+    }
+    if (target.kind === 'terminal') {
+      const byId = ctxTabs.findIndex(
+        (tab, i) => !claimedIndices.has(i) && tab?.kind === 'terminal' && tab.terminalId && tab.terminalId === target.id
+      )
+      if (byId !== -1) return byId
+      if (target.sendVia === 'terminal-cli' && target.title) {
+        const titleMatches = []
+        ctxTabs.forEach((tab, i) => {
+          if (!claimedIndices.has(i) && tab?.kind === 'terminal' && tab.terminalId === null && tab.title === target.title) {
+            titleMatches.push(i)
+          }
+        })
+        if (titleMatches.length === 1) return titleMatches[0]
+      }
+    }
+    return -1
+  }
+
+  function sortTargetsStable(wsKey, targets, ctxTabs = null) {
     let seenMap = seenTargetOrderByWorkspace.get(wsKey)
     if (!seenMap) {
       seenMap = new Map()
@@ -689,6 +821,29 @@ export default async function activate(orca) {
       if (sa !== sb) return sa - sb
       return a.key.localeCompare(b.key)
     })
+
+    if (Array.isArray(ctxTabs) && ctxTabs.length > 0 && targets.length > 1) {
+      const claimed = new Set()
+      const tabIndexByKey = new Map()
+      let matchedAny = false
+      for (const t of targets) {
+        const idx = findTabBarIndex(t, ctxTabs, claimed)
+        if (idx !== -1) {
+          claimed.add(idx)
+          tabIndexByKey.set(t.key, idx)
+          matchedAny = true
+        }
+      }
+      if (matchedAny) {
+        const stableOrder = new Map(targets.map((t, i) => [t.key, i]))
+        targets.sort((a, b) => {
+          const ta = tabIndexByKey.has(a.key) ? tabIndexByKey.get(a.key) : Number.MAX_SAFE_INTEGER
+          const tb = tabIndexByKey.has(b.key) ? tabIndexByKey.get(b.key) : Number.MAX_SAFE_INTEGER
+          if (ta !== tb) return ta - tb
+          return (stableOrder.get(a.key) ?? 0) - (stableOrder.get(b.key) ?? 0)
+        })
+      }
+    }
   }
 
   function buildInstantTargetBundleFromCache(ctx) {
@@ -745,6 +900,7 @@ export default async function activate(orca) {
         kind: 'terminal',
         sendVia: 'terminal-host',
         id: t.id,
+        orcaSessionId: info?.orcaSessionId || null,
         title: t.title || info?.title || 'Terminal',
         agent: info?.agent || 'terminal',
         state: info?.state || 'idle',
@@ -761,8 +917,8 @@ export default async function activate(orca) {
       }
     }
 
-    sortTargetsStable(wsKey, targets)
-    const selection = computeTargetSelection(wsKey, targets)
+    sortTargetsStable(wsKey, targets, ctx.tabs)
+    const selection = computeTargetSelection(wsKey, targets, ctx)
     return {
       workspace: {
         id: wsKey,
@@ -960,6 +1116,13 @@ export default async function activate(orca) {
       }
     }
 
+    if (!loggedHostContextCapabilities) {
+      loggedHostContextCapabilities = true
+      orca.log(
+        `Host context API: activeAgent=${hasActiveAgentApi(ctx)} tabs=${Array.isArray(ctx.tabs)}`
+      )
+    }
+
     // 3. Terminals in focused workspace
     for (const [idx, t] of (ctx.terminals || []).entries()) {
       const info = terminalMetaById.get(t.id)
@@ -968,6 +1131,7 @@ export default async function activate(orca) {
         kind: 'terminal',
         sendVia: 'terminal-host',
         id: t.id,
+        orcaSessionId: info?.orcaSessionId || null,
         title: t.title || info?.title || 'Terminal',
         agent: info?.agent || 'terminal',
         state: info?.state || 'idle',
@@ -991,16 +1155,18 @@ export default async function activate(orca) {
           return true
         })
         remoteTerms.forEach((rt, idx) => {
+          const info = terminalMetaById.get(rt.handle)
           targets.push({
             key: `rterm:${rt.handle}`,
             kind: 'terminal',
             sendVia: 'terminal-cli',
             id: rt.handle,
-            title: rt.title || `${rt.agentIdentity || 'Terminal'}`,
-            agent: rt.agentIdentity || 'terminal',
-            state: 'idle',
+            orcaSessionId: info?.orcaSessionId || null,
+            title: rt.title || info?.title || `${rt.agentIdentity || 'Terminal'}`,
+            agent: info?.agent || rt.agentIdentity || 'terminal',
+            state: info?.state || 'idle',
             updatedAt: Number.isFinite(rt.lastOutputAt) ? rt.lastOutputAt : 0,
-            order: 1000 + idx,
+            order: info?.order ?? (1000 + idx),
             envId
           })
         })
@@ -1017,6 +1183,7 @@ export default async function activate(orca) {
           kind: 'terminal',
           sendVia: 'copy-only',
           id: a.orcaSessionId,
+          orcaSessionId: a.orcaSessionId,
           title: a.title || `${a.agent || 'Agent'} Terminal`,
           agent: a.agent || 'terminal',
           state: a.state || 'done',
@@ -1026,8 +1193,8 @@ export default async function activate(orca) {
       }
     }
 
-    // Keep stable UI chip order per workspace (never jump when a tab replies or is clicked)
-    sortTargetsStable(wsKey, targets)
+    // Keep desktop tab bar order when Orca exposes `tabs`, else stable UI chip order per workspace
+    sortTargetsStable(wsKey, targets, ctx.tabs)
 
     if (targets.length === 0) {
       orca.log(
@@ -1035,7 +1202,7 @@ export default async function activate(orca) {
       )
     }
 
-    const selection = computeTargetSelection(wsKey, targets)
+    const selection = computeTargetSelection(wsKey, targets, ctx)
     const bundle = {
       workspace: {
         id: wsKey,
@@ -1069,8 +1236,14 @@ export default async function activate(orca) {
     const wsKey = ctx.workspaceId || ctx.displayName || 'default'
     const cached = cachedTargetBundleByWorkspace.get(wsKey)
     const sig = terminalIdsSignature(ctx.terminals)
+    const activeAgentMissingFromCache = Boolean(
+      cached &&
+        ctx.activeAgent &&
+        !resolveFocusedTargetKey(ctx.activeAgent, cached.bundle.targets)
+    )
     if (
       cached &&
+      !activeAgentMissingFromCache &&
       cached.localTerminalSig === sig &&
       cached.bundle.targets.length > 0 &&
       ((preferredTargetKey &&
@@ -1078,10 +1251,13 @@ export default async function activate(orca) {
         cached.bundle.targets.some((t) => t.key === preferredTargetKey)) ||
         Date.now() - cached.fetchedAt < 30000)
     ) {
-      const selection = computeTargetSelection(wsKey, cached.bundle.targets)
+      const nextTargets = [...cached.bundle.targets]
+      sortTargetsStable(wsKey, nextTargets, ctx.tabs)
+      const selection = computeTargetSelection(wsKey, nextTargets, ctx)
       return {
         targetBundle: {
           ...cached.bundle,
+          targets: nextTargets,
           workspace: {
             ...cached.bundle.workspace,
             displayName: ctx.displayName ?? cached.bundle.workspace.displayName,
@@ -1460,9 +1636,13 @@ export default async function activate(orca) {
     lastActiveWsKey = wsKey
     selectedTargetByWorkspace.delete(wsKey)
     selectedTargetByWorkspace.set(wsKey, chosen.key)
+    if (hasActiveAgentApi(activeContext)) {
+      lastObservedActiveAgentSigByWorkspace.set(wsKey, activeAgentSignature(activeContext.activeAgent))
+      manualOverrideByWorkspace.set(wsKey, chosen.key)
+    }
     persistSelectedTargets()
 
-    const selection = computeTargetSelection(wsKey, list)
+    const selection = computeTargetSelection(wsKey, list, activeContext)
     const updated = { ...bundle, ...selection }
     cachedTargetBundleByWorkspace.set(wsKey, { bundle: updated, fetchedAt: Date.now() })
     lastPostedTargetsJson = targetsUiSignature(updated)
@@ -1572,16 +1752,24 @@ export default async function activate(orca) {
     const wsKey = ctx?.workspaceId || ctx?.displayName || activeContext?.workspaceId || input?.workspaceId || 'default'
     lastActiveWsKey = wsKey
     const key = typeof input?.targetKey === 'string' ? input.targetKey : 'auto'
+    const ctxForSelect = ctx || activeContext
+    if (hasActiveAgentApi(ctxForSelect)) {
+      lastObservedActiveAgentSigByWorkspace.set(wsKey, activeAgentSignature(ctxForSelect.activeAgent))
+    }
     if (key === 'auto') {
       selectedTargetByWorkspace.delete(wsKey)
+      manualOverrideByWorkspace.delete(wsKey)
     } else {
       selectedTargetByWorkspace.delete(wsKey)
       selectedTargetByWorkspace.set(wsKey, key)
+      if (hasActiveAgentApi(ctxForSelect)) {
+        manualOverrideByWorkspace.set(wsKey, key)
+      }
     }
     persistSelectedTargets()
     const cached = cachedTargetBundleByWorkspace.get(wsKey)
     if (cached && cached.bundle.targets.length > 0) {
-      const selection = computeTargetSelection(wsKey, cached.bundle.targets)
+      const selection = computeTargetSelection(wsKey, cached.bundle.targets, ctxForSelect)
       const updated = { ...cached.bundle, ...selection }
       cached.bundle = updated
       lastPostedTargetsJson = targetsUiSignature(updated)
@@ -1631,7 +1819,7 @@ export default async function activate(orca) {
     if (cached && cached.bundle.targets.length > 0) {
       const nextTargets = [...cached.bundle.targets]
       sortTargetsStable(wsKey, nextTargets)
-      const selection = computeTargetSelection(wsKey, nextTargets)
+      const selection = computeTargetSelection(wsKey, nextTargets, ctx || activeContext)
       const updated = { ...cached.bundle, targets: nextTargets, ...selection }
       cached.bundle = updated
       lastPostedTargetsJson = targetsUiSignature(updated)
