@@ -5,7 +5,7 @@
 <h1 align="center">Quick Prompts for Orca</h1>
 
 <p align="center">
-  Save reusable prompts, slash commands, and terminal commands in drag-and-drop folders, pin up to 8 fixed slots to Orca's bottom status bar, and send to <strong>Native Chat</strong> or <strong>Terminals</strong> in one click or keyboard shortcut.
+  Save reusable prompts and commands, then send them to <strong>Native Chat</strong> or <strong>Terminals</strong> in one click or shortcut.
 </p>
 
 <p align="center">
@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img src="images/cover.png" alt="Quick Prompts sidebar panel with drag-and-drop folder tiles, pinned bottom status bar buttons, and one-click prompt sending in Orca" />
+  <img src="images/demo.gif" alt="Clicking a Quick Prompts card sends a saved prompt straight into Orca Native Chat" />
 </p>
 
 ---
@@ -34,12 +34,12 @@ When you work across multiple Orca workspaces, Native Chats, and terminals, you 
 
 ## Visual Tour
 
-### 1. Smart Tab Targeting, Append & Steer Modes
+### 1. Auto-Follow Active Tab, Append & Steer Modes
 
-![Smart tab targeting with numbered chips, Append and Steer toggles](images/screenshot-1-chat-targets.png)
+![Auto-follows your active tab in tab-bar order and steers running chats mid-turn](images/screenshot-1-chat-targets.png)
 
-- **Numbered Target Chips & Shortcuts**: When a workspace has multiple open sessions, pick any Native Chat (Claude, Antigravity, Codex, Grok, etc.) or terminal in one click or via `⌥⌘1–8` (`Ctrl+Alt+1–8`). Your choice is remembered per workspace.
-- **Smart Single-Chat Auto-Select**: When a workspace has plain shell terminals plus a single Native Chat, Quick Prompts automatically targets that chat with zero extra clicks.
+- **Auto-Follow & Tab-Bar Order**: Automatically follows the tab you are viewing in Orca (`activeAgent`) and lists open Native Chats and terminals in the exact order of Orca's tab bar.
+- **Numbered Target Shortcuts**: Need to send to another tab without switching? Pick any open session in one click or via `⌥⌘1–8` (`Ctrl+Alt+1–8`).
 - **Append & Steer Modes**: Toggle **Append** (or press `Shift+Click` / `⌥⇧⌘1–8`) to combine a snippet with an in-progress draft, or toggle **Steer** to pass `--now` into a running Native Chat turn.
 - **Local & Paired Remote Hosts**: Works across local workspaces and workspaces hosted on paired Orca machines.
 
@@ -76,11 +76,12 @@ When you work across multiple Orca workspaces, Native Chats, and terminals, you 
 
 ---
 
-### 5. Native Dark & Light Orca Themes
+### 5. Native Dark & Light Themes & Zero-Misclick Card Menu
 
-![Quick Prompts in Orca Light mode](images/screenshot-5-light-mode.png)
+![Quick Prompts in Orca Light mode with zero-misclick context menu](images/screenshot-5-light-mode.png)
 
 - Built directly on Orca's `--orca-*` design tokens so tiles, numbered target chips, badges, status bar pins, and modals feel native in both Dark and Light modes.
+- **Zero-Misclick Actions**: Clicking anywhere on a tile sends your prompt cleanly—edit, copy, pin, or delete via the top-right `⋯` button or right-click menu. Hover prompt previews are gently delayed and toggleable in Settings.
 
 ---
 
@@ -122,7 +123,6 @@ Quick Prompts runs **100% locally** with **zero network requests, analytics, or 
 
 ## Roadmap & Upstream Orca APIs
 
-- **Automatic Focused-Tab Detection** ([stablyai/orca#55425](https://github.com/stablyai/orca/issues/55425) / [stablyai/orca#56974](https://github.com/stablyai/orca/pull/56974)): Once Orca exposes which tab currently has focus inside a multi-tab workspace, Quick Prompts will send straight to the active tab without manual selection.
 - **Native Chat Draft Insertion API** ([stablyai/orca#57378](https://github.com/stablyai/orca/issues/57378)): Today, Append mode inserts directly into terminals and copies to clipboard (`⌘V`) for Native Chat so your existing draft is never overwritten. Once Orca adds a non-sending draft-insert API, Native Chat Append will insert directly too.
 
 ---

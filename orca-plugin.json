@@ -4,8 +4,8 @@
   "execution": "trusted-worker",
   "id": "quick-prompts",
   "name": "Quick Prompts",
-  "version": "1.0.3",
-  "description": "Save reusable prompts, slash commands, and terminal commands in drag-and-drop folders, pin up to 8 fixed slots to Orca's status bar, and send to Native Chat or terminals in one click. Includes variables, Append/Steer, JSON sync, and 11 languages.",
+  "version": "1.0.4",
+  "description": "Save reusable prompts and commands, then send them to Native Chat or terminals in one click or shortcut.",
   "author": {
     "name": "Yohan Gwak",
     "url": "https://github.com/yohangwak"
@@ -16,33 +16,33 @@
   "icon": "images/icon.png",
   "cover": {
     "path": "images/cover.png",
-    "alt": "Quick Prompts sidebar panel with drag-and-drop folder tiles, pinned bottom status bar buttons, and one-click prompt sending in Orca"
+    "alt": "Click a Quick Prompts card to send a saved prompt straight into Orca Native Chat, with pinned bottom status bar buttons"
   },
   "screenshots": [
     {
       "path": "images/screenshot-1-chat-targets.png",
-      "alt": "Pick any open Native Chat or terminal with numbered chips or shortcuts, toggle Append or Steer, and auto-target a single chat over plain shells",
-      "caption": "Numbered target chips, Append & Steer toggles, and smart single-chat auto-selection"
+      "alt": "Quick Prompts auto-follows your active Orca tab in matching tab-bar order and steers a running Native Chat turn in one click",
+      "caption": "Auto-follows your active tab in tab-bar order and steers running chats mid-turn"
     },
     {
       "path": "images/screenshot-2-statusbar-pins.png",
-      "alt": "Pin up to 8 prompts to fixed slots in Orca's bottom status bar—always one click or Ctrl+Shift+1–8 away even when the sidebar is closed",
-      "caption": "8 fixed bottom status bar pin slots that keep empty slots in place"
+      "alt": "Trigger pinned prompts from Orca's bottom status bar with one click or Ctrl+Shift+1–8 even when the sidebar is closed, while preserving empty slots",
+      "caption": "One-click or ⌃⇧1–8 bottom status bar pins—even when the sidebar is closed"
     },
     {
       "path": "images/screenshot-3-terminal-variables.png",
-      "alt": "Send or prefill terminal commands with {{branch}}, {{workspace}}, and {{clipboard}} variables plus a 2-click misclick guard",
-      "caption": "Terminal Send/Insert with live template variables and a 2-click safety guard"
+      "alt": "Send or prefill terminal commands with auto-expanded {{branch}}, {{workspace}}, and {{clipboard}} variables plus a 2-click safety guard",
+      "caption": "Terminal Send/Insert with live {{branch}} variables and a 2-click safety guard"
     },
     {
       "path": "images/screenshot-4-settings-sync.png",
-      "alt": "4-tab Settings modal and snippet editor with 1–8 fixed pin slots, customizable cross-OS shortcuts, JSON sync, and 11 UI languages",
-      "caption": "4-tab Settings, 1–8 slot picker, customizable shortcuts, JSON sync, and 11 languages"
+      "alt": "Edit Snippet fixed 1–8 status bar slot picker and Settings Shortcuts tab with customizable cross-OS bindings and 11 UI languages",
+      "caption": "Fixed 1–8 pin slot picker, customizable shortcuts, JSON sync, and 11 languages"
     },
     {
       "path": "images/screenshot-5-light-mode.png",
-      "alt": "Quick Prompts adapting to Orca's Light theme with native design tokens across tiles, numbered target chips, status bar pins, and Settings",
-      "caption": "Native Dark and Light Orca theme support built on --orca-* design tokens"
+      "alt": "Quick Prompts in Orca Light mode showing native theme tokens and the zero-misclick ⋯ / right-click card menu",
+      "caption": "Native Light & Dark Orca themes with a zero-misclick ⋯ / right-click card menu"
     }
   ],
   "engines": {
