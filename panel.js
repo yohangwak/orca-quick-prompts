@@ -97,6 +97,13 @@
   let pickAlertTimer = null
   let cardTooltipTimer = null
   let cardTooltipSkipUntil = 0
+  let cardMenuState = {
+    snippetId: null,
+    cardEl: null,
+    anchorEl: null,
+    deleteArmed: false,
+    deleteTimer: null
+  }
   let draggingSnippetId = null
   let draggingFolderId = null
   let pinnedOnly = false
@@ -126,6 +133,7 @@
     cardTooltip: document.getElementById('cardTooltip'),
     cardTooltipText: document.getElementById('cardTooltipText'),
     cardTooltipMeta: document.getElementById('cardTooltipMeta'),
+    cardContextMenu: document.getElementById('cardContextMenu'),
 
     // Snippet modal
     snippetModal: document.getElementById('snippetModal'),
@@ -174,6 +182,7 @@
     activeTabRoadmapNote: document.getElementById('activeTabRoadmapNote'),
     showStatusBarPinsCheck: document.getElementById('showStatusBarPinsCheck'),
     smartTopCheck: document.getElementById('smartTopCheck'),
+    hoverPreviewCheck: document.getElementById('hoverPreviewCheck'),
     folderManagerList: document.getElementById('folderManagerList'),
     newFolderName: document.getElementById('newFolderName'),
     addFolderBtn: document.getElementById('addFolderBtn'),
@@ -494,6 +503,8 @@
   function showCardTooltip(anchorEl, text, meta) {
     const tip = els.cardTooltip
     if (!tip || !anchorEl || draggingSnippetId) return
+    if (state.ui?.hoverPreview === false) return
+    if (cardMenuState.snippetId) return
     if (
       !els.snippetModal.classList.contains('hidden') ||
       !els.settingsModal.classList.contains('hidden')
@@ -503,7 +514,7 @@
     clearTimeout(cardTooltipTimer)
     const renderTip = () => {
       cardTooltipTimer = null
-      if (!anchorEl.isConnected || draggingSnippetId) return
+      if (!anchorEl.isConnected || draggingSnippetId || cardMenuState.snippetId || state.ui?.hoverPreview === false) return
       els.cardTooltipText.textContent = text
       if (meta) {
         els.cardTooltipMeta.textContent = meta
@@ -516,9 +527,8 @@
       tip.classList.add('show')
       tip.setAttribute('aria-hidden', 'false')
     }
-    const delay = Date.now() < cardTooltipSkipUntil ? 0 : 70
-    if (delay === 0) renderTip()
-    else cardTooltipTimer = setTimeout(renderTip, delay)
+    const delay = Date.now() < cardTooltipSkipUntil ? 120 : 450
+    cardTooltipTimer = setTimeout(renderTip, delay)
   }
 
   function pulseTargetPickAlert() {
@@ -704,7 +714,7 @@
     card.addEventListener(
       'pointerdown',
       (e) => {
-        pointerOnControl = Boolean(e.target?.closest?.('button, .tile-hover-tools, .list-actions'))
+        pointerOnControl = Boolean(e.target?.closest?.('button, .tile-more-btn, .list-actions'))
         card.draggable = !pointerOnControl
       },
       { capture: true }
@@ -719,7 +729,7 @@
     card.addEventListener('pointercancel', resetDraggable)
     card.addEventListener('mouseleave', resetDraggable)
     card.addEventListener('dragstart', (e) => {
-      if (pointerOnControl || e.target?.closest?.('button, .tile-hover-tools, .list-actions')) {
+      if (pointerOnControl || e.target?.closest?.('button, .tile-more-btn, .list-actions')) {
         e.preventDefault()
         return
       }
@@ -1171,6 +1181,171 @@
     '<path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>' +
     '</svg>'
 
+  const MORE_ICON_SVG =
+    '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' +
+    '<circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>' +
+    '</svg>'
+
+  function closeCardContextMenu() {
+    if (cardMenuState.deleteTimer) {
+      clearTimeout(cardMenuState.deleteTimer)
+    }
+    cardMenuState.cardEl?.classList.remove('menu-open')
+    cardMenuState.anchorEl?.setAttribute('aria-expanded', 'false')
+    cardMenuState = {
+      snippetId: null,
+      cardEl: null,
+      anchorEl: null,
+      deleteArmed: false,
+      deleteTimer: null
+    }
+    const menu = els.cardContextMenu
+    if (menu) {
+      menu.classList.add('hidden')
+      menu.setAttribute('aria-hidden', 'true')
+      menu.innerHTML = ''
+    }
+  }
+
+  async function deleteSnippetConfirmed(snippet) {
+    if (snippetDeleteConfirmMap.has(snippet.id)) {
+      clearTimeout(snippetDeleteConfirmMap.get(snippet.id))
+      snippetDeleteConfirmMap.delete(snippet.id)
+    }
+    if (confirmingMap.has(snippet.id)) {
+      clearTimeout(confirmingMap.get(snippet.id))
+      confirmingMap.delete(snippet.id)
+    }
+    const nextSnippets = state.snippets.filter((s) => s.id !== snippet.id)
+    await saveState({ ...state, snippets: nextSnippets })
+    showToast(tr('snippetDeleted'))
+  }
+
+  function openCardContextMenu(snippet, pos, { cardEl = null, anchorEl = null, pinnedSlotMap = null } = {}) {
+    const menu = els.cardContextMenu
+    if (!menu || !snippet) return
+    hideCardTooltip(false)
+    closeCardContextMenu()
+
+    cardMenuState = {
+      snippetId: snippet.id,
+      cardEl,
+      anchorEl,
+      deleteArmed: false,
+      deleteTimer: null
+    }
+    cardEl?.classList.add('menu-open')
+    anchorEl?.setAttribute('aria-expanded', 'true')
+
+    const makeItem = ({ icon, label, className = '', onClick }) => {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.role = 'menuitem'
+      btn.className = `card-ctx-item${className ? ` ${className}` : ''}`
+      btn.innerHTML = `${icon}<span>${escapeHtml(label)}</span>`
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        onClick(btn)
+      })
+      return btn
+    }
+
+    const editItem = makeItem({
+      icon: EDIT_ICON_SVG,
+      label: tr('editBtn'),
+      className: 'edit-ico',
+      onClick: () => {
+        closeCardContextMenu()
+        openSnippetModal(snippet)
+      }
+    })
+
+    const copyItem = makeItem({
+      icon: COPY_ICON_SVG,
+      label: tr('modeCopyChip'),
+      onClick: () => {
+        closeCardContextMenu()
+        void handleRunSnippet(snippet, 'copy')
+      }
+    })
+
+    const slotIdx = pinnedSlotMap?.get(snippet.id)
+    const pinText = snippet.pinned
+      ? typeof slotIdx === 'number'
+        ? `${tr('unpinFromBar')} (#${slotIdx + 1})`
+        : tr('unpinFromBar')
+      : tr('pinToBar')
+    const pinItem = makeItem({
+      icon: PIN_ICON_SVG,
+      label: pinText,
+      className: snippet.pinned ? 'pin-on' : '',
+      onClick: () => {
+        closeCardContextMenu()
+        void togglePin(snippet)
+      }
+    })
+
+    const sep = document.createElement('div')
+    sep.className = 'card-ctx-sep'
+    sep.setAttribute('role', 'separator')
+
+    const delItem = makeItem({
+      icon: TRASH_ICON_SVG,
+      label: tr('deleteBtn'),
+      className: 'danger-ico',
+      onClick: (btn) => {
+        if (!cardMenuState.deleteArmed) {
+          cardMenuState.deleteArmed = true
+          btn.classList.add('confirm-del')
+          const span = btn.querySelector('span')
+          if (span) span.textContent = tr('clickAgainDelete')
+          cardMenuState.deleteTimer = setTimeout(() => {
+            if (cardMenuState.snippetId !== snippet.id) return
+            cardMenuState.deleteArmed = false
+            cardMenuState.deleteTimer = null
+            btn.classList.remove('confirm-del')
+            const s = btn.querySelector('span')
+            if (s) s.textContent = tr('deleteBtn')
+          }, 3000)
+          return
+        }
+        closeCardContextMenu()
+        void deleteSnippetConfirmed(snippet)
+      }
+    })
+
+    menu.innerHTML = ''
+    menu.append(editItem, copyItem, pinItem, sep, delItem)
+    menu.style.visibility = 'hidden'
+    menu.classList.remove('hidden')
+    menu.setAttribute('aria-hidden', 'false')
+
+    const menuRect = menu.getBoundingClientRect()
+    const pad = 8
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    let left = pad
+    let top = pad
+
+    if (pos?.anchorEl) {
+      const aRect = pos.anchorEl.getBoundingClientRect()
+      left = aRect.right - menuRect.width
+      top = aRect.bottom + 4
+      if (top + menuRect.height > vh - pad) {
+        top = aRect.top - menuRect.height - 4
+      }
+    } else {
+      left = typeof pos?.x === 'number' ? pos.x : pad
+      top = typeof pos?.y === 'number' ? pos.y : pad
+    }
+
+    left = Math.max(pad, Math.min(left, vw - menuRect.width - pad))
+    top = Math.max(pad, Math.min(top, vh - menuRect.height - pad))
+    menu.style.left = `${Math.round(left)}px`
+    menu.style.top = `${Math.round(top)}px`
+    menu.style.visibility = ''
+  }
+
   async function handleDeleteSnippet(snippet) {
     if (!snippetDeleteConfirmMap.has(snippet.id)) {
       const timer = setTimeout(() => {
@@ -1181,15 +1356,7 @@
       renderContent()
       return
     }
-    clearTimeout(snippetDeleteConfirmMap.get(snippet.id))
-    snippetDeleteConfirmMap.delete(snippet.id)
-    if (confirmingMap.has(snippet.id)) {
-      clearTimeout(confirmingMap.get(snippet.id))
-      confirmingMap.delete(snippet.id)
-    }
-    const nextSnippets = state.snippets.filter((s) => s.id !== snippet.id)
-    await saveState({ ...state, snippets: nextSnippets })
-    showToast(tr('snippetDeleted'))
+    await deleteSnippetConfirmed(snippet)
   }
 
   const DEFAULT_EMOJI_PRESETS = ['🚀', '⚡', '✅', '📤', '💡', '🔍', '🔥', '🧪', '⭐']
@@ -1362,74 +1529,45 @@
 
     meta.append(pinCorner, icons)
 
-    const tools = document.createElement('div')
-    tools.className = 'tile-hover-tools'
-    // Keep gaps and edges inside the toolbar from triggering card send
-    tools.addEventListener('click', (e) => e.stopPropagation())
-    tools.addEventListener('dblclick', (e) => e.stopPropagation())
-
-    const pinBtn = document.createElement('button')
-    pinBtn.type = 'button'
-    pinBtn.className = `tiny-btn${snippet.pinned ? ' pin-on' : ''}`
-    pinBtn.innerHTML = PIN_ICON_SVG
-    pinBtn.title = snippet.pinned ? tr('unpinFromBar') : tr('pinToBar')
-    pinBtn.setAttribute('aria-label', pinBtn.title)
-    pinBtn.addEventListener('click', (e) => {
+    const moreBtn = document.createElement('button')
+    moreBtn.type = 'button'
+    moreBtn.className = 'tile-more-btn'
+    moreBtn.innerHTML = MORE_ICON_SVG
+    moreBtn.title = tr('cardMoreActions')
+    moreBtn.setAttribute('aria-label', moreBtn.title)
+    moreBtn.setAttribute('aria-haspopup', 'menu')
+    moreBtn.setAttribute('aria-expanded', 'false')
+    moreBtn.addEventListener('click', (e) => {
       e.stopPropagation()
-      void togglePin(snippet)
+      if (cardMenuState.snippetId === snippet.id && cardMenuState.anchorEl === moreBtn) {
+        closeCardContextMenu()
+        return
+      }
+      openCardContextMenu(snippet, { anchorEl: moreBtn }, { cardEl: card, anchorEl: moreBtn, pinnedSlotMap: dragOpts.pinnedSlotMap })
     })
+    moreBtn.addEventListener('dblclick', (e) => e.stopPropagation())
 
-    const copyBtn = document.createElement('button')
-    copyBtn.type = 'button'
-    copyBtn.className = 'tiny-btn'
-    copyBtn.innerHTML = COPY_ICON_SVG
-    copyBtn.title = tr('modeCopyFull')
-    copyBtn.setAttribute('aria-label', copyBtn.title)
-    copyBtn.addEventListener('click', (e) => {
-      e.stopPropagation()
-      void handleRunSnippet(snippet, 'copy')
-    })
-
-    const editBtn = document.createElement('button')
-    editBtn.type = 'button'
-    editBtn.className = 'tiny-btn edit-ico'
-    editBtn.innerHTML = EDIT_ICON_SVG
-    editBtn.title = tr('editBtn')
-    editBtn.setAttribute('aria-label', editBtn.title)
-    editBtn.addEventListener('click', (e) => {
-      e.stopPropagation()
-      openSnippetModal(snippet)
-    })
-
-    const delBtn = document.createElement('button')
-    delBtn.type = 'button'
-    delBtn.className = `tiny-btn danger-ico${isConfirmingDel ? ' confirm-del' : ''}`
-    if (isConfirmingDel) {
-      delBtn.textContent = tr('delShortConfirm')
-      delBtn.title = tr('clickAgainDelete')
-    } else {
-      delBtn.innerHTML = TRASH_ICON_SVG
-      delBtn.title = tr('deleteBtn')
-    }
-    delBtn.setAttribute('aria-label', delBtn.title)
-    delBtn.addEventListener('click', (e) => {
-      e.stopPropagation()
-      void handleDeleteSnippet(snippet)
-    })
-
-    tools.append(editBtn, copyBtn, pinBtn, delBtn)
-    card.append(top, meta, tools)
+    card.append(top, meta, moreBtn)
 
     card.addEventListener('mouseenter', () => {
       showCardTooltip(card, snippet.text, tooltipMeta)
     })
     card.addEventListener('mouseleave', () => hideCardTooltip(true))
     card.addEventListener('mousedown', () => hideCardTooltip(false))
-    card.addEventListener('dragstart', () => hideCardTooltip(false))
+    card.addEventListener('dragstart', () => {
+      hideCardTooltip(false)
+      closeCardContextMenu()
+    })
+    card.addEventListener('contextmenu', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      openCardContextMenu(snippet, { x: e.clientX, y: e.clientY }, { cardEl: card, pinnedSlotMap: dragOpts.pinnedSlotMap })
+    })
     card.addEventListener('click', (e) => {
       if (Date.now() < justDraggedUntil) return
-      if (e.target?.closest?.('.tile-hover-tools')) return
+      if (e.target?.closest?.('.tile-more-btn')) return
       hideCardTooltip(false)
+      closeCardContextMenu()
       const modeOverride = e.shiftKey ? altMode : undefined
       void handleRunSnippet(snippet, modeOverride, card)
     })
@@ -1550,7 +1688,15 @@
     card.addEventListener('mouseenter', () => showCardTooltip(card, snippet.text, listTooltipMeta))
     card.addEventListener('mouseleave', () => hideCardTooltip(true))
     card.addEventListener('mousedown', () => hideCardTooltip(false))
-    card.addEventListener('dragstart', () => hideCardTooltip(false))
+    card.addEventListener('dragstart', () => {
+      hideCardTooltip(false)
+      closeCardContextMenu()
+    })
+    card.addEventListener('contextmenu', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      openCardContextMenu(snippet, { x: e.clientX, y: e.clientY }, { cardEl: card, pinnedSlotMap: dragOpts.pinnedSlotMap })
+    })
     bindCardDrag(card, snippet, { draggable: Boolean(dragOpts.draggable), isTile: false, folderId: dragOpts.folderId })
     return card
   }
@@ -1735,6 +1881,7 @@
 
   function renderContent() {
     hideCardTooltip(false)
+    closeCardContextMenu()
     const area = els.contentArea
     const prevScrollTop = area.scrollTop
     area.innerHTML = ''
@@ -2287,6 +2434,7 @@
 
   function openSnippetModal(snippet, defaultFolderId) {
     hideCardTooltip(false)
+    closeCardContextMenu()
     resetModalDeleteConfirm()
     const isEdit = Boolean(snippet)
     els.snippetModalTitle.textContent = isEdit
@@ -2515,6 +2663,7 @@
 
   function openSettingsModal(tabId) {
     hideCardTooltip(false)
+    closeCardContextMenu()
     if (typeof tabId === 'string') setSettingsTab(tabId)
     else setSettingsTab(activeSettingsTab)
     renderFolderManager()
@@ -2523,6 +2672,9 @@
       els.showStatusBarPinsCheck.checked = settings.showStatusBarPins !== false
     }
     els.smartTopCheck.checked = state.ui?.smartTop !== false
+    if (els.hoverPreviewCheck) {
+      els.hoverPreviewCheck.checked = state.ui?.hoverPreview !== false
+    }
     els.syncPathInput.value = settings.syncFilePath || ''
     els.settingsModal.classList.remove('hidden')
   }
@@ -2570,7 +2722,10 @@
   })
 
   els.searchInput.addEventListener('input', renderContent)
-  els.contentArea.addEventListener('scroll', () => hideCardTooltip(false), { passive: true })
+  els.contentArea.addEventListener('scroll', () => {
+    hideCardTooltip(false)
+    closeCardContextMenu()
+  }, { passive: true })
 
   els.viewTileBtn.addEventListener('click', () => {
     void saveState({ ...state, ui: { ...state.ui, viewMode: 'tile' } })
@@ -2808,6 +2963,13 @@
     showToast(next ? tr('smartTopOn') : tr('smartTopOff'))
   })
 
+  els.hoverPreviewCheck?.addEventListener('change', () => {
+    const next = Boolean(els.hoverPreviewCheck.checked)
+    if (!next) hideCardTooltip(false)
+    void saveState({ ...state, ui: { ...state.ui, hoverPreview: next } })
+    showToast(next ? tr('hoverPreviewOn') : tr('hoverPreviewOff'))
+  })
+
   els.addFolderBtn.addEventListener('click', async () => {
     const name = els.newFolderName.value.trim()
     if (!name) return
@@ -3023,11 +3185,28 @@
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
   }
 
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (!cardMenuState.snippetId) return
+      if (e.target?.closest?.('#cardContextMenu, .tile-more-btn')) return
+      closeCardContextMenu()
+    },
+    { capture: true }
+  )
+  window.addEventListener('blur', closeCardContextMenu)
+  window.addEventListener('resize', closeCardContextMenu)
+
   document.addEventListener('keydown', (e) => {
     const isSnippetModalOpen = !els.snippetModal.classList.contains('hidden')
     const isSettingsModalOpen = !els.settingsModal.classList.contains('hidden')
 
     if (e.key === 'Escape') {
+      if (cardMenuState.snippetId) {
+        e.preventDefault()
+        closeCardContextMenu()
+        return
+      }
       if (isSnippetModalOpen || isSettingsModalOpen) {
         closeSnippetModal()
         closeSettingsModal()

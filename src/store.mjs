@@ -209,6 +209,7 @@ export function createDefaultState(lang = 'en') {
     ui: {
       viewMode: 'tile',
       smartTop: true,
+      hoverPreview: true,
       collapsedFolders: [],
       customEmojis: [],
       customColors: []
@@ -378,6 +379,7 @@ export function normalizeState(raw, lang = 'en') {
     ui: {
       viewMode: uiRaw.viewMode === 'list' ? 'list' : 'tile',
       smartTop: uiRaw.smartTop !== false,
+      hoverPreview: uiRaw.hoverPreview !== false,
       collapsedFolders: Array.isArray(uiRaw.collapsedFolders)
         ? uiRaw.collapsedFolders.filter((id) => typeof id === 'string')
         : [],

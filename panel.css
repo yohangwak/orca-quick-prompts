@@ -689,16 +689,18 @@ body {
 
 .tile-card:hover,
 .tile-card:focus-within,
+.tile-card.menu-open,
 .tile-card.confirming-delete {
   z-index: 15;
 }
 
-.tile-card:hover {
+.tile-card:hover,
+.tile-card.menu-open {
   background: var(--accent);
   border-color: color-mix(in srgb, var(--fg) 30%, var(--border));
 }
 
-.tile-card:active:not(:has(.tile-hover-tools:hover)) {
+.tile-card:active:not(:has(.tile-more-btn:hover)) {
   transform: scale(0.985);
 }
 
@@ -852,52 +854,131 @@ body {
   color: var(--pin-fg-strong);
 }
 
-.tile-hover-tools {
+.tile-more-btn {
   position: absolute;
-  bottom: 4px;
+  top: 4px;
   right: 4px;
   z-index: 6;
-  display: flex;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted-fg);
+  display: inline-flex;
   align-items: center;
-  gap: 2px;
+  justify-content: center;
   opacity: 0;
   pointer-events: none;
+  cursor: pointer;
+  transition: opacity 0.08s ease, background 0.1s, border-color 0.1s, color 0.1s;
+}
+
+.tile-card:hover .tile-more-btn,
+.tile-card:focus-within .tile-more-btn,
+.tile-card.menu-open .tile-more-btn {
+  opacity: 1;
+  pointer-events: auto;
+  background: color-mix(in srgb, var(--surface-float) 88%, transparent);
+  border-color: var(--border);
+}
+
+.tile-more-btn:hover,
+.tile-card.menu-open .tile-more-btn {
   background: var(--surface-float);
+  border-color: var(--input-bd, var(--border));
+  color: var(--fg);
+}
+
+.tile-more-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.card-context-menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 38;
+  min-width: 148px;
+  max-width: 220px;
+  padding: 4px;
+  border-radius: var(--radius);
   border: 1px solid var(--input-bd, var(--border));
-  border-radius: 6px;
-  padding: 2px;
-  box-shadow: var(--shadow-sm);
-  cursor: default;
-  transition: opacity 0.08s ease 0s;
+  background: var(--surface-float);
+  color: var(--fg);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.tile-card:hover .tile-hover-tools {
-  opacity: 1;
-  pointer-events: auto;
-  transition: opacity 0.12s ease 0.16s;
+.card-ctx-item {
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.25;
+  padding: 6px 8px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.08s, border-color 0.08s, color 0.08s;
 }
 
-.tile-card:focus-within .tile-hover-tools,
-.tile-card.confirming-delete .tile-hover-tools {
-  opacity: 1;
-  pointer-events: auto;
-  transition: opacity 0.1s ease 0s;
+.card-ctx-item:hover,
+.card-ctx-item:focus-visible {
+  background: var(--accent);
+  color: var(--fg);
+  outline: none;
 }
 
-.tile-hover-tools .tiny-btn {
-  min-width: 21px;
-  height: 21px;
-  padding: 0 3px;
-  border-radius: 4px;
+.card-ctx-item svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
 }
 
-.tile-hover-tools .tiny-btn svg {
-  width: 12px;
-  height: 12px;
+.card-ctx-item.edit-ico:hover {
+  color: var(--info-fg);
+  background: var(--info-bg);
 }
 
-.tile-hover-tools .tiny-btn.confirm-del {
-  padding: 0 6px;
+.card-ctx-item.pin-on {
+  color: var(--pin-fg-strong);
+}
+
+.card-ctx-item.pin-on svg {
+  color: var(--pin-fg);
+  fill: var(--pin-fill);
+}
+
+.card-ctx-item.pin-on:hover {
+  background: var(--pin-bg);
+}
+
+.card-ctx-item.danger-ico:hover {
+  color: var(--danger-ico);
+  background: var(--danger-bg-hover);
+}
+
+.card-ctx-item.confirm-del {
+  color: var(--danger-fg-strong);
+  border-color: var(--danger);
+  background: var(--danger-bg-strong);
+  font-weight: 600;
+}
+
+.card-ctx-sep {
+  height: 1px;
+  margin: 2px 4px;
+  background: var(--border);
 }
 
 .tiny-btn {
