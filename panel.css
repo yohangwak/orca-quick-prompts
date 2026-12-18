@@ -2103,14 +2103,26 @@ body {
   font-size: 10.5px;
 }
 
-/* 설정 모달 4탭 */
+.settings-sec .check-row {
+  white-space: normal;
+  align-items: flex-start;
+  line-height: 1.35;
+}
+
+.settings-sec .check-row input[type="checkbox"] {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+/* 설정 모달 3탭 (탭 전환 시 높이 고정) */
 .settings-modal {
+  height: min(560px, 86%);
   max-height: 86%;
 }
 
 .settings-tabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 3px;
   padding: 6px 10px;
   background: var(--bg);

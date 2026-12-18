@@ -206,16 +206,6 @@
           data-settings-tab="shortcuts"
           data-i18n="tabShortcuts"
         >Shortcuts</button>
-        <button
-          id="settingsTabBtnSync"
-          class="settings-tab"
-          type="button"
-          role="tab"
-          aria-selected="false"
-          aria-controls="settingsPanelSync"
-          data-settings-tab="sync"
-          data-i18n="tabSync"
-        >Sync</button>
       </div>
       <div class="modal-body settings-modal-body">
         <div id="settingsPanelGeneral" class="settings-tabpanel" role="tabpanel" aria-labelledby="settingsTabBtnGeneral" data-settings-panel="general">
@@ -251,6 +241,23 @@
             </p>
           </section>
 
+          <section class="settings-sec">
+            <h3 data-i18n="secSync">Multi-Machine Sync &amp; Backup</h3>
+            <label class="field">
+              <span data-i18n="syncPathLabel">Sync JSON file path (optional, ~ or absolute path)</span>
+              <div class="inline-add">
+                <input id="syncPathInput" type="text" placeholder="~/.config/orca-quick-prompts/snippets.json" />
+                <button id="saveSyncPathBtn" class="secondary-btn" type="button" data-i18n="applyBtn">Apply</button>
+              </div>
+            </label>
+            <div class="btn-row">
+              <button id="syncNowBtn" class="secondary-btn" type="button" data-i18n="syncNowBtn">Sync now</button>
+              <button id="exportJsonBtn" class="secondary-btn" type="button" data-i18n="exportJsonBtn">Export JSON</button>
+              <button id="importJsonBtn" class="secondary-btn" type="button" data-i18n="importJsonBtn">Import JSON</button>
+              <input id="importFileInput" type="file" accept=".json,application/json" class="hidden" />
+            </div>
+          </section>
+
           <section class="settings-sec settings-about">
             <div class="sec-head-row">
               <h3 data-i18n="secFeedback">Feedback &amp; Open Source</h3>
@@ -279,25 +286,6 @@
           <section class="settings-sec">
             <h3 data-i18n="secShortcuts">Shortcuts &amp; Customization</h3>
             <div id="shortcutsHelpText" class="shortcuts-help-wrap"></div>
-          </section>
-        </div>
-
-        <div id="settingsPanelSync" class="settings-tabpanel hidden" role="tabpanel" aria-labelledby="settingsTabBtnSync" data-settings-panel="sync">
-          <section class="settings-sec">
-            <h3 data-i18n="secSync">Multi-Machine Sync &amp; Backup</h3>
-            <label class="field">
-              <span data-i18n="syncPathLabel">Sync JSON file path (optional, ~ or absolute path)</span>
-              <div class="inline-add">
-                <input id="syncPathInput" type="text" placeholder="~/.config/orca-quick-prompts/snippets.json" />
-                <button id="saveSyncPathBtn" class="secondary-btn" type="button" data-i18n="applyBtn">Apply</button>
-              </div>
-            </label>
-            <div class="btn-row">
-              <button id="syncNowBtn" class="secondary-btn" type="button" data-i18n="syncNowBtn">Sync now</button>
-              <button id="exportJsonBtn" class="secondary-btn" type="button" data-i18n="exportJsonBtn">Export JSON</button>
-              <button id="importJsonBtn" class="secondary-btn" type="button" data-i18n="importJsonBtn">Import JSON</button>
-              <input id="importFileInput" type="file" accept=".json,application/json" class="hidden" />
-            </div>
           </section>
         </div>
       </div>

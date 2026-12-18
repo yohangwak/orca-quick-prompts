@@ -228,10 +228,12 @@
     }
     els.activeTabRoadmapNote.classList.remove('hidden')
     const issueUrl = 'https://github.com/stablyai/orca/issues/55425'
-    const prUrl = 'https://github.com/stablyai/orca/pull/56974'
+    const activePrUrl = 'https://github.com/stablyai/orca/pull/64859'
+    const tabsPrUrl = 'https://github.com/stablyai/orca/pull/64861'
     const linkHtml =
-      `<button type="button" class="inline-link-btn" data-external-url="${issueUrl}">orca#55425</button>` +
-      ` · <button type="button" class="inline-link-btn" data-external-url="${prUrl}">PR#56974</button>`
+      `<button type="button" class="inline-link-btn" data-external-url="${issueUrl}">Issue #55425</button>` +
+      ` · <button type="button" class="inline-link-btn" data-external-url="${activePrUrl}">PR #64859</button>` +
+      ` · <button type="button" class="inline-link-btn" data-external-url="${tabsPrUrl}">PR #64861</button>`
     els.activeTabRoadmapNote.innerHTML = tr('roadmapNoteHtml', { link: linkHtml })
   }
 
@@ -338,17 +340,22 @@
     const toggleRowHtml = `<div class="shortcut-row"><div class="shortcut-keys">${toggleKeysHtml}</div><div class="shortcut-desc">${escapeHtml(tr('scDescToggle'))}</div></div>`
 
     const issueUrl = 'https://github.com/stablyai/orca/issues/55425'
-    const prUrl = 'https://github.com/stablyai/orca/pull/56974'
+    const activePrUrl = 'https://github.com/stablyai/orca/pull/64859'
+    const tabsPrUrl = 'https://github.com/stablyai/orca/pull/64861'
     const autoTabLinkHtml =
-      `<button type="button" class="inline-link-btn" data-external-url="${issueUrl}">orca#55425</button>` +
-      ` · <button type="button" class="inline-link-btn" data-external-url="${prUrl}">PR#56974</button>`
+      `<button type="button" class="inline-link-btn" data-external-url="${issueUrl}">Issue #55425</button>` +
+      ` · <button type="button" class="inline-link-btn" data-external-url="${activePrUrl}">PR #64859</button>` +
+      ` · <button type="button" class="inline-link-btn" data-external-url="${tabsPrUrl}">PR #64861</button>`
     const composerIssueUrl = 'https://github.com/stablyai/orca/issues/57378'
-    const composerLinkHtml = `<button type="button" class="inline-link-btn" data-external-url="${composerIssueUrl}">orca#57378</button>`
+    const composerLinkHtml = `<button type="button" class="inline-link-btn" data-external-url="${composerIssueUrl}">Issue #57378</button>`
+    const targetNoteHtml = hostSupportsActiveAgent
+      ? ''
+      : `<p>${tr('helpTargetAutoNote', { link: autoTabLinkHtml })}</p>`
 
     els.shortcutsHelpText.innerHTML =
       `<div class="shortcut-table">${toggleRowHtml}${pinsRowHtml}${targetDirectRowHtml}${targetCycleRowHtml}${insertRowHtml}</div>` +
       `<div class="info-note roadmap-list">` +
-      `<p>${tr('helpTargetAutoNote', { link: autoTabLinkHtml })}</p>` +
+      targetNoteHtml +
       `<p>${tr('helpInsertAutoNote', { link: composerLinkHtml })}</p>` +
       `</div>` +
       `<p class="help-text">${tr('helpCustomizeLine', { mod: escapeHtml(modSettings) })}</p>`
@@ -929,7 +936,7 @@
       targets.forEach((item, idx) => {
         const btn = document.createElement('button')
         btn.type = 'button'
-        btn.draggable = true
+        btn.draggable = !hostSupportsTabs
         const isExplicitSelected = Boolean(explicitTarget && explicitTarget.key === item.key)
         const isSelected = Boolean(effective && effective.key === item.key)
         btn.className = `target-chip${isSelected ? ' active' : ''}`
@@ -2649,7 +2656,7 @@
   let activeSettingsTab = 'general'
 
   function setSettingsTab(tabId) {
-    const valid = ['general', 'folders', 'shortcuts', 'sync'].includes(tabId) ? tabId : 'general'
+    const valid = ['general', 'folders', 'shortcuts'].includes(tabId) ? tabId : 'general'
     activeSettingsTab = valid
     for (const btn of els.settingsTabBtns) {
       const isActive = btn.dataset.settingsTab === valid
@@ -3336,6 +3343,7 @@
     hostSupportsTabs = Boolean(payload.hostSupportsTabs)
     if (prevCaps !== `${hostSupportsActiveAgent}:${hostSupportsTabs}`) {
       renderRoadmapNote()
+      renderShortcutHints()
     }
 
     if (!forceFullRender && !projectChanged && sig === lastTargetsRenderSig) {

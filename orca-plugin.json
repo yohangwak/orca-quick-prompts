@@ -4,8 +4,8 @@
   "execution": "trusted-worker",
   "id": "quick-prompts",
   "name": "Quick Prompts",
-  "version": "1.0.4",
-  "description": "Save reusable prompts and commands, then send them to Native Chat or terminals in one click or shortcut.",
+  "version": "1.0.5",
+  "description": "Save reusable prompts and commands, then send them in one click or shortcut.",
   "author": {
     "name": "Yohan Gwak",
     "url": "https://github.com/yohangwak"
@@ -36,7 +36,7 @@
     },
     {
       "path": "images/screenshot-4-settings-sync.png",
-      "alt": "Edit Snippet fixed 1–8 status bar slot picker and Settings Shortcuts tab with customizable cross-OS bindings and 11 UI languages",
+      "alt": "Edit Snippet fixed 1–8 status bar slot picker and 3-tab Settings modal with customizable cross-OS bindings, JSON sync, and 11 UI languages",
       "caption": "Fixed 1–8 pin slot picker, customizable shortcuts, JSON sync, and 11 languages"
     },
     {

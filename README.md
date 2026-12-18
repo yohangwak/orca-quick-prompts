@@ -5,7 +5,7 @@
 <h1 align="center">Quick Prompts for Orca</h1>
 
 <p align="center">
-  Save reusable prompts and commands, then send them to <strong>Native Chat</strong> or <strong>Terminals</strong> in one click or shortcut.
+  Save reusable prompts and commands, then send them in one click or shortcut.
 </p>
 
 <p align="center">
@@ -66,11 +66,11 @@ When you work across multiple Orca workspaces, Native Chats, and terminals, you 
 
 ---
 
-### 4. Clean 4-Tab Settings, Multi-Machine JSON Sync & 11 Languages
+### 4. Clean 3-Tab Settings, Multi-Machine JSON Sync & 11 Languages
 
-![4-tab Settings modal, fixed slot snippet editor, JSON sync, and 11 UI languages](images/screenshot-4-settings-sync.png)
+![3-tab Settings modal, fixed slot snippet editor, JSON sync, and 11 UI languages](images/screenshot-4-settings-sync.png)
 
-- **4-Tab Settings Modal**: Organize **General**, **Folders** (drag-and-drop reordering right in the sidebar or settings), **Shortcuts** (clean 2-column reference), and **Sync** without endless scrolling.
+- **3-Tab Settings Modal**: Organize **General** (send behavior + built-in Multi-Machine JSON Sync & Backup), **Folders** (drag-and-drop reordering right in the sidebar or settings), and **Shortcuts** (clean 2-column reference) in a fixed-height modal with zero layout jump.
 - **Multi-Machine Sync & Backup**: Point to a shared JSON file path (iCloud Drive, Dropbox, dotfiles, etc.) for automatic cross-machine sync, or export/import JSON anytime.
 - **11 UI Languages**: Automatically follows Orca's interface language (`EN`, `한국어`, `日本語`, `简体中文`, `繁體中文`, `ES`, `FR`, `DE`, `PT`, `RU`, `TR`).
 
