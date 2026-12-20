@@ -63,6 +63,7 @@ export default async function activate(orca) {
     syncFilePath: '',
     steerRunningChat: false,
     composeOnlyMode: false,
+    autoSelectNewTab: true,
     autoSelectRecentMultiTab: false,
     showStatusBarPins: true,
     statusBarMaxLength: 14
@@ -70,6 +71,7 @@ export default async function activate(orca) {
   let panelVisible = false
   let cachedPluginKey = null
   const selectedTargetByWorkspace = new Map()
+  const knownTargetKeysByWorkspace = new Map()
   const manualOverrideByWorkspace = new Map()
   const lastObservedActiveAgentSigByWorkspace = new Map()
   const lastFocusedTargetKeyByWorkspace = new Map()
@@ -143,6 +145,7 @@ export default async function activate(orca) {
         syncFilePath: typeof s.syncFilePath === 'string' ? s.syncFilePath.trim() : '',
         steerRunningChat: Boolean(s.steerRunningChat),
         composeOnlyMode: Boolean(s.composeOnlyMode),
+        autoSelectNewTab: s.autoSelectNewTab !== false,
         autoSelectRecentMultiTab: Boolean(s.autoSelectRecentMultiTab),
         showStatusBarPins: s.showStatusBarPins !== false,
         statusBarMaxLength:
@@ -675,6 +678,10 @@ export default async function activate(orca) {
 
     let savedKey = selectedTargetByWorkspace.get(wsKey) || 'auto'
     const hasSavedTarget = savedKey !== 'auto' && targets.some((t) => t.key === savedKey)
+    if (savedKey !== 'auto' && !hasSavedTarget && targets.length > 0) {
+      selectedTargetByWorkspace.delete(wsKey)
+      persistSelectedTargets()
+    }
     const activeSavedKey = hasSavedTarget ? savedKey : 'auto'
 
     const autoTarget =
@@ -702,6 +709,46 @@ export default async function activate(orca) {
 
   function terminalIdsSignature(terminals) {
     return (terminals || []).map((t) => t.id).sort().join('|')
+  }
+
+  function tabsSignature(tabs) {
+    if (!Array.isArray(tabs)) return null
+    return tabs
+      .map((t) => `${t?.kind || ''}:${t?.orcaSessionId || t?.terminalId || t?.title || ''}`)
+      .join('|')
+  }
+
+  function detectAndSelectNewlyOpenedTarget(wsKey, targets, ctx = null) {
+    const prevKeys = knownTargetKeysByWorkspace.get(wsKey)
+    const nextKeys = new Set(targets.map((t) => t.key))
+    knownTargetKeysByWorkspace.delete(wsKey)
+    knownTargetKeysByWorkspace.set(wsKey, nextKeys)
+    while (knownTargetKeysByWorkspace.size > MAX_REMEMBERED_WORKSPACES) {
+      const oldestKey = knownTargetKeysByWorkspace.keys().next().value
+      if (oldestKey === undefined) break
+      knownTargetKeysByWorkspace.delete(oldestKey)
+    }
+
+    if (!prevKeys || settings.autoSelectNewTab === false) return
+    const added = targets.filter((t) => !prevKeys.has(t.key))
+    if (added.length !== 1) return
+
+    const newTarget = added[0]
+    if (hasActiveAgentApi(ctx)) {
+      const focusedKey = resolveFocusedTargetKey(ctx.activeAgent, targets)
+      if (!focusedKey || focusedKey === newTarget.key) {
+        manualOverrideByWorkspace.delete(wsKey)
+        if (!focusedKey && targets.length > 1) {
+          lastObservedActiveAgentSigByWorkspace.set(wsKey, activeAgentSignature(ctx.activeAgent))
+          manualOverrideByWorkspace.set(wsKey, newTarget.key)
+        }
+      }
+      return
+    }
+
+    selectedTargetByWorkspace.delete(wsKey)
+    selectedTargetByWorkspace.set(wsKey, newTarget.key)
+    persistSelectedTargets()
   }
 
   function targetsUiSignature(bundle) {
@@ -1195,6 +1242,7 @@ export default async function activate(orca) {
 
     // Keep desktop tab bar order when Orca exposes `tabs`, else stable UI chip order per workspace
     sortTargetsStable(wsKey, targets, ctx.tabs)
+    detectAndSelectNewlyOpenedTarget(wsKey, targets, ctx)
 
     if (targets.length === 0) {
       orca.log(
@@ -1217,7 +1265,8 @@ export default async function activate(orca) {
     cachedTargetBundleByWorkspace.set(wsKey, {
       bundle,
       fetchedAt: Date.now(),
-      localTerminalSig: terminalIdsSignature(ctx.terminals)
+      localTerminalSig: terminalIdsSignature(ctx.terminals),
+      tabsSig: tabsSignature(ctx.tabs)
     })
     void syncStatusBar()
     return bundle
@@ -1236,6 +1285,8 @@ export default async function activate(orca) {
     const wsKey = ctx.workspaceId || ctx.displayName || 'default'
     const cached = cachedTargetBundleByWorkspace.get(wsKey)
     const sig = terminalIdsSignature(ctx.terminals)
+    const curTabsSig = tabsSignature(ctx.tabs)
+    const tabsChanged = Boolean(cached && cached.tabsSig !== curTabsSig)
     const activeAgentMissingFromCache = Boolean(
       cached &&
         ctx.activeAgent &&
@@ -1243,6 +1294,7 @@ export default async function activate(orca) {
     )
     if (
       cached &&
+      !tabsChanged &&
       !activeAgentMissingFromCache &&
       cached.localTerminalSig === sig &&
       cached.bundle.targets.length > 0 &&
@@ -1644,7 +1696,12 @@ export default async function activate(orca) {
 
     const selection = computeTargetSelection(wsKey, list, activeContext)
     const updated = { ...bundle, ...selection }
-    cachedTargetBundleByWorkspace.set(wsKey, { bundle: updated, fetchedAt: Date.now() })
+    cachedTargetBundleByWorkspace.set(wsKey, {
+      bundle: updated,
+      fetchedAt: Date.now(),
+      localTerminalSig: terminalIdsSignature(activeContext?.terminals),
+      tabsSig: tabsSignature(activeContext?.tabs)
+    })
     lastPostedTargetsJson = targetsUiSignature(updated)
     void syncStatusBar()
 

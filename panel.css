@@ -1843,8 +1843,8 @@ body {
 .settings-sec {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-bottom: 8px;
+  gap: 5px;
+  padding-bottom: 7px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -2049,12 +2049,43 @@ body {
 
 .info-note {
   font-size: 11px;
-  line-height: 1.5;
+  line-height: 1.45;
   color: var(--muted-fg);
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 6px 8px;
+}
+
+.roadmap-banner {
+  background: var(--info-bg);
+  border-color: var(--info-border-strong);
+  color: var(--fg);
+  padding: 7px 9px;
+  line-height: 1.42;
+}
+
+.roadmap-banner .inline-link-btn {
+  color: var(--info-fg-strong);
+  font-weight: 600;
+}
+
+.roadmap-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 3px;
+}
+
+.roadmap-sep {
+  color: var(--muted-fg);
+}
+
+.settings-sec .help-text {
+  font-size: 11px;
+  line-height: 1.38;
+  margin-top: -2px;
 }
 
 .inline-link-btn {
@@ -2114,10 +2145,15 @@ body {
   flex-shrink: 0;
 }
 
-/* 설정 모달 3탭 (탭 전환 시 높이 고정) */
+/* 설정 모달 3탭 (내용 전체 표시, 작은 창에서만 스크롤) */
 .settings-modal {
-  height: min(560px, 86%);
-  max-height: 86%;
+  height: auto;
+  max-height: 94%;
+}
+
+.settings-modal-body {
+  padding: 8px 11px;
+  gap: 7px;
 }
 
 .settings-tabs {
@@ -2162,12 +2198,11 @@ body {
 .settings-tabpanel {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .settings-about {
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
+  padding-top: 1px;
 }
 
 .settings-about .btn-row {

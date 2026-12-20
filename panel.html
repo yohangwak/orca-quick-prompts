@@ -209,8 +209,13 @@
       </div>
       <div class="modal-body settings-modal-body">
         <div id="settingsPanelGeneral" class="settings-tabpanel" role="tabpanel" aria-labelledby="settingsTabBtnGeneral" data-settings-panel="general">
+          <p id="activeTabRoadmapNote" class="info-note roadmap-banner"></p>
           <section class="settings-sec">
             <h3 data-i18n="secBehavior">Send &amp; Display</h3>
+            <label class="check-row">
+              <input id="autoSelectNewTabCheck" type="checkbox" />
+              <span data-i18n="autoSelectNewTabLabel">Auto-select newly opened chat or terminal</span>
+            </label>
             <label class="check-row">
               <input id="autoMultiTabCheck" type="checkbox" />
               <span data-i18n="autoMultiTabLabel">Auto-send to most recent tab when 2+ tabs are open</span>
@@ -218,7 +223,6 @@
             <p class="help-text" data-i18n="autoMultiTabHelp">
               Skips picking a tab on multi-tab workspaces and sends to the most recently active chat. Turn off to avoid accidental sends when another tab replies in the background.
             </p>
-            <p id="activeTabRoadmapNote" class="info-note"></p>
             <label class="check-row">
               <input id="showStatusBarPinsCheck" type="checkbox" />
               <span class="inline-ico pin-ico" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg></span>

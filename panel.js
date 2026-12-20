@@ -15,6 +15,7 @@
     syncFilePath: '',
     steerRunningChat: false,
     composeOnlyMode: false,
+    autoSelectNewTab: true,
     autoSelectRecentMultiTab: false,
     showStatusBarPins: true,
     statusBarMaxLength: 14
@@ -178,6 +179,7 @@
     closeSettingsModalBtn: document.getElementById('closeSettingsModalBtn'),
     settingsTabBtns: Array.from(document.querySelectorAll('[data-settings-tab]')),
     settingsTabPanels: Array.from(document.querySelectorAll('[data-settings-panel]')),
+    autoSelectNewTabCheck: document.getElementById('autoSelectNewTabCheck'),
     autoMultiTabCheck: document.getElementById('autoMultiTabCheck'),
     activeTabRoadmapNote: document.getElementById('activeTabRoadmapNote'),
     showStatusBarPinsCheck: document.getElementById('showStatusBarPinsCheck'),
@@ -227,13 +229,17 @@
       return
     }
     els.activeTabRoadmapNote.classList.remove('hidden')
-    const issueUrl = 'https://github.com/stablyai/orca/issues/55425'
     const activePrUrl = 'https://github.com/stablyai/orca/pull/64859'
     const tabsPrUrl = 'https://github.com/stablyai/orca/pull/64861'
+    const issueUrl = 'https://github.com/stablyai/orca/issues/55425'
     const linkHtml =
+      `<span class="roadmap-links">` +
+      `<button type="button" class="inline-link-btn" data-external-url="${activePrUrl}">PR #64859</button>` +
+      `<span class="roadmap-sep">·</span>` +
+      `<button type="button" class="inline-link-btn" data-external-url="${tabsPrUrl}">PR #64861</button>` +
+      `<span class="roadmap-sep">·</span>` +
       `<button type="button" class="inline-link-btn" data-external-url="${issueUrl}">Issue #55425</button>` +
-      ` · <button type="button" class="inline-link-btn" data-external-url="${activePrUrl}">PR #64859</button>` +
-      ` · <button type="button" class="inline-link-btn" data-external-url="${tabsPrUrl}">PR #64861</button>`
+      `</span>`
     els.activeTabRoadmapNote.innerHTML = tr('roadmapNoteHtml', { link: linkHtml })
   }
 
@@ -2674,6 +2680,9 @@
     if (typeof tabId === 'string') setSettingsTab(tabId)
     else setSettingsTab(activeSettingsTab)
     renderFolderManager()
+    if (els.autoSelectNewTabCheck) {
+      els.autoSelectNewTabCheck.checked = settings.autoSelectNewTab !== false
+    }
     els.autoMultiTabCheck.checked = Boolean(settings.autoSelectRecentMultiTab)
     if (els.showStatusBarPinsCheck) {
       els.showStatusBarPinsCheck.checked = settings.showStatusBarPins !== false
@@ -2923,6 +2932,17 @@
       nextBtn.focus()
     })
   }
+
+  els.autoSelectNewTabCheck?.addEventListener('change', async () => {
+    try {
+      const next = Boolean(els.autoSelectNewTabCheck.checked)
+      const res = await req('settings.update', { key: 'autoSelectNewTab', value: next })
+      if (res?.settings) settings = res.settings
+      showToast(next ? tr('autoNewTabOn') : tr('autoNewTabOff'))
+    } catch (err) {
+      showToast(tr('updateFailed', { msg: err?.message || err }), true)
+    }
+  })
 
   els.autoMultiTabCheck.addEventListener('change', async () => {
     try {
@@ -3379,6 +3399,12 @@
   document.addEventListener('pointerenter', () => maybeRefreshTargetsSoft(1500))
   window.addEventListener('focus', () => maybeRefreshTargetsSoft(1500))
   window.addEventListener('pagehide', () => notifyVisibility(false))
+  setInterval(() => {
+    if (!computeIsVisible() || softRefreshInFlight) return
+    if (draggingTargetKey || draggingSnippetId || draggingFolderId) return
+    if (!els.snippetModal.classList.contains('hidden') || !els.settingsModal.classList.contains('hidden')) return
+    maybeRefreshTargetsSoft(3500)
+  }, 4000)
   if (typeof ResizeObserver === 'function') {
     new ResizeObserver(() => notifyVisibility()).observe(document.documentElement)
   }

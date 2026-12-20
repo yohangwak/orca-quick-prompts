@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "quick-prompts",
   "name": "Quick Prompts",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Save reusable prompts and commands, then send them in one click or shortcut.",
   "author": {
     "name": "Yohan Gwak",
@@ -159,6 +159,13 @@
         "description": "When enabled, Send snippets insert into the terminal or copy for Native Chat instead of sending immediately, so you can append to your current draft.",
         "type": "boolean",
         "default": false
+      },
+      {
+        "key": "autoSelectNewTab",
+        "title": "Auto-select Newly Opened Chat or Terminal",
+        "description": "When a new chat or terminal opens in the current workspace, automatically switch the send target to it.",
+        "type": "boolean",
+        "default": true
       },
       {
         "key": "autoSelectRecentMultiTab",

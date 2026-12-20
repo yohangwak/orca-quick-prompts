@@ -81,6 +81,7 @@
       exportJsonBtn: 'Export JSON',
       importJsonBtn: 'Import JSON',
       secBehavior: 'Send & Display',
+      autoSelectNewTabLabel: 'Auto-select newly opened chat or terminal',
       autoMultiTabLabel: 'Auto-send to most recent tab when 2+ tabs are open',
       autoMultiTabHelp:
         'Skips picking a tab on multi-tab workspaces and sends to the most recently active chat. Turn off to avoid accidental sends when another tab replies in the background.',
@@ -99,7 +100,7 @@
 
       // Roadmap & Shortcuts help
       roadmapNoteHtml:
-        '💡 Once Orca merges active-tab & tab-order support ({link}), targets will match your actual tab bar order and send straight to the focused tab without picking one.',
+        '👍 <b>Want automatic active-tab targeting?</b> Once Orca merges our two open PRs, Quick Prompts will auto-follow your focused tab and match tab-bar order. Give them a 👍 on GitHub to help prioritize: {link}',
       footerToggle: '{key} Toggle',
       footerPinsRange: '{range} Pins',
       footerPinsOff: 'Pin shortcuts off',
@@ -240,6 +241,8 @@
       snippetDeleted: 'Snippet deleted.',
       invalidEmojiInput: 'Enter an emoji, Unicode (U+1F3AF), or shortcode (:tada:).',
       invalidHexInput: 'Enter a valid hex color (e.g. #3B82F6 or #F90).',
+      autoNewTabOn: 'Auto-select newly opened tab ON',
+      autoNewTabOff: 'Auto-select newly opened tab OFF',
       autoMultiTabOn: 'Multi-tab auto-send (recent) ON',
       autoMultiTabOff: 'Multi-tab safe pick mode ON',
       statusBarPinsOn: 'Bottom status bar pins ON',
@@ -357,6 +360,7 @@
       exportJsonBtn: 'JSON 내보내기',
       importJsonBtn: 'JSON 가져오기',
       secBehavior: '전송 · 표시 동작',
+      autoSelectNewTabLabel: '새 채팅이나 터미널을 열면 자동으로 선택',
       autoMultiTabLabel: '멀티 탭일 때 최근 대화 탭으로 자동 전송',
       autoMultiTabHelp:
         '켜면 탭이 2개 이상이어도 선택 없이 가장 최근에 대화한 탭으로 바로 전송합니다. (백그라운드 탭이 방금 응답했을 때는 그쪽으로 갈 수 있음)',
@@ -374,7 +378,7 @@
       featureRequestBtn: '💡 기능 요청',
 
       roadmapNoteHtml:
-        '💡 Orca의 활성 탭·순서 API({link})가 머지되면, 전송 대상 순서가 실제 탭 바와 일치하고 선택 없이 보고 있는 창으로 바로 전송되도록 업데이트됩니다.',
+        '👍 <b>보고 있는 탭에 자동 입력을 원하시나요?</b> Orca에 제출한 PR 2개가 머지되면 탭 선택 없이 현재 탭으로 자동 전송되고 순서도 일치합니다. GitHub에서 👍 반응으로 응원해 주세요: {link}',
       footerToggle: '{key} 전환',
       footerPinsRange: '{range} 핀 실행',
       footerPinsOff: '핀 단축키 없음',
@@ -511,6 +515,8 @@
       snippetDeleted: '문구가 삭제되었습니다.',
       invalidEmojiInput: '이모티콘, 유니코드(U+1F3AF) 또는 코드(:tada:)를 입력하세요.',
       invalidHexInput: '올바른 색상 코드를 입력하세요 (예: #3B82F6).',
+      autoNewTabOn: '새 탭 자동 선택 켜짐',
+      autoNewTabOff: '새 탭 자동 선택 꺼짐',
       autoMultiTabOn: '멀티 탭 최근 대화 자동 전송 켜짐',
       autoMultiTabOff: '멀티 탭 안전 선택 모드 켜짐',
       statusBarPinsOn: '하단 상태바 고정 문구 표시 켜짐',
@@ -627,6 +633,7 @@
       exportJsonBtn: 'JSONを書き出し',
       importJsonBtn: 'JSONを読み込み',
       secBehavior: '送信・表示設定',
+      autoSelectNewTabLabel: '新しく開いたチャットやターミナルを自動選択',
       autoMultiTabLabel: '複数タブ時は直近の会話タブへ自動送信',
       autoMultiTabHelp:
         'オンにすると複数タブでも選択を省いて直近のチャットへ送信します（別タブが応答直後の誤送信を防ぐにはオフ）。',
@@ -644,7 +651,7 @@
       featureRequestBtn: '💡 機能リクエスト',
 
       roadmapNoteHtml:
-        '💡 Orca のアクティブタブ・並び順 API（{link}）がマージされると、送信先の順番が実際のタブバーと一致し、選択なしで現在のタブへ直接送信できるようになります。',
+        '👍 <b>表示中のタブへ自動送信したいですか？</b> Orca へ提出済みの 2 つの PR がマージされると、選択なしで現在のタブへ自動送信されタブ順も一致します。GitHub で 👍 リアクションして応援してください: {link}',
       footerToggle: '{key} 表示切替',
       footerPinsRange: '{range} ピン実行',
       footerPinsOff: 'ピンショートカットなし',
@@ -781,6 +788,8 @@
       snippetDeleted: 'スニペットを削除しました。',
       invalidEmojiInput: '絵文字、Unicode (U+1F3AF)、またはコード (:tada:) を入力してください。',
       invalidHexInput: '有効なHEXカラーを入力してください（例: #3B82F6）。',
+      autoNewTabOn: '新しいタブの自動選択をオンにしました',
+      autoNewTabOff: '新しいタブの自動選択をオフにしました',
       autoMultiTabOn: '複数タブ自動送信（直近）をオンにしました',
       autoMultiTabOff: '複数タブ安全選択モードをオンにしました',
       statusBarPinsOn: 'ステータスバーのピン表示をオンにしました',
@@ -897,6 +906,7 @@
       exportJsonBtn: '导出 JSON',
       importJsonBtn: '导入 JSON',
       secBehavior: '发送与显示',
+      autoSelectNewTabLabel: '打开新聊天或终端时自动选中',
       autoMultiTabLabel: '多标签时自动发送到最近对话的标签页',
       autoMultiTabHelp:
         '开启后在多标签工作区跳过选择，直接发送到最近活跃的对话（关闭可避免后台标签刚回复时误发）。',
@@ -914,7 +924,7 @@
       featureRequestBtn: '💡 功能建议',
 
       roadmapNoteHtml:
-        '💡 待 Orca 合并活动标签页与顺序 API（{link}）后，发送目标顺序将与实际标签栏一致，无需手动选择即可直接发送到当前窗口。',
+        '👍 <b>希望自动发送到当前正在看的标签页？</b> 待 Orca 合并我们提交的 2 个 PR 后，无需手动选择即可自动跟随当前标签页并同步顺序。欢迎在 GitHub 点 👍 支持：{link}',
       footerToggle: '{key} 开关',
       footerPinsRange: '{range} 置顶',
       footerPinsOff: '置顶快捷键已关闭',
@@ -1051,6 +1061,8 @@
       snippetDeleted: '已删除常用语。',
       invalidEmojiInput: '请输入表情、Unicode (U+1F3AF) 或短代码 (:tada:)。',
       invalidHexInput: '请输入有效的 HEX 颜色代码（例如 #3B82F6）。',
+      autoNewTabOn: '已开启新标签页自动选中',
+      autoNewTabOff: '已关闭新标签页自动选中',
       autoMultiTabOn: '已开启多标签自动发送到最近对话',
       autoMultiTabOff: '已开启多标签安全选择模式',
       statusBarPinsOn: '已显示底部状态栏置顶按钮',
@@ -1167,6 +1179,7 @@
       exportJsonBtn: '匯出 JSON',
       importJsonBtn: '匯入 JSON',
       secBehavior: '傳送與顯示',
+      autoSelectNewTabLabel: '開啟新聊天或終端機時自動選取',
       autoMultiTabLabel: '多分頁時自動傳送至最近對話的分頁',
       autoMultiTabHelp:
         '開啟後在多分頁工作區略過選擇，直接傳送至最近活躍的對話（關閉可避免背景分頁剛回覆時誤送）。',
@@ -1184,7 +1197,7 @@
       featureRequestBtn: '💡 功能建議',
 
       roadmapNoteHtml:
-        '💡 待 Orca 合併作用中分頁與順序 API（{link}）後，傳送目標順序將與實際分頁列一致，無需手動選取即可直接傳送至目前視窗。',
+        '👍 <b>希望自動傳送到目前檢視的分頁？</b> 待 Orca 合併我們提交的 2 個 PR 後，無需手動選擇即可自動跟隨目前分頁並同步順序。歡迎在 GitHub 點 👍 支持：{link}',
       footerToggle: '{key} 開關',
       footerPinsRange: '{range} 釘選',
       footerPinsOff: '釘選快捷鍵已關閉',
@@ -1321,6 +1334,8 @@
       snippetDeleted: '已刪除常用語。',
       invalidEmojiInput: '請輸入表情、Unicode (U+1F3AF) 或短代碼 (:tada:)。',
       invalidHexInput: '請輸入有效的 HEX 顏色代碼（例如 #3B82F6）。',
+      autoNewTabOn: '已開啟新分頁自動選取',
+      autoNewTabOff: '已關閉新分頁自動選取',
       autoMultiTabOn: '已開啟多分頁自動傳送至最近對話',
       autoMultiTabOff: '已開啟多分頁安全選擇模式',
       statusBarPinsOn: '已顯示底部狀態列釘選按鈕',
@@ -1437,6 +1452,7 @@
       exportJsonBtn: 'Exportar JSON',
       importJsonBtn: 'Importar JSON',
       secBehavior: 'Envío y visualización',
+      autoSelectNewTabLabel: 'Seleccionar automáticamente chats o terminales recién abiertos',
       autoMultiTabLabel: 'Enviar automáticamente a la pestaña más reciente si hay 2+',
       autoMultiTabHelp:
         'Omite elegir pestaña y envía al chat más reciente. Desactívalo para evitar envíos accidentales cuando otra pestaña responde en segundo plano.',
@@ -1454,7 +1470,7 @@
       featureRequestBtn: '💡 Sugerir función',
 
       roadmapNoteHtml:
-        '💡 Cuando Orca fusione la API de pestaña activa y orden ({link}), los destinos coincidirán con tu barra de pestañas y enviarán directo a la ventana enfocada.',
+        '👍 <b>¿Quieres envío automático a la pestaña activa?</b> Cuando Orca fusione nuestros 2 PRs abiertos, Quick Prompts seguirá tu pestaña enfocada y el orden real de pestañas. Apóyalos con un 👍 en GitHub: {link}',
       footerToggle: '{key} Panel',
       footerPinsRange: '{range} Fijos',
       footerPinsOff: 'Sin atajos de fijos',
@@ -1591,6 +1607,8 @@
       snippetDeleted: 'Fragmento eliminado.',
       invalidEmojiInput: 'Introduce un emoji, Unicode (U+1F3AF) o código (:tada:).',
       invalidHexInput: 'Introduce un color HEX válido (ej. #3B82F6).',
+      autoNewTabOn: 'Selección automática de nueva pestaña ACTIVA',
+      autoNewTabOff: 'Selección automática de nueva pestaña INACTIVA',
       autoMultiTabOn: 'Envío automático al último chat ACTIVO',
       autoMultiTabOff: 'Modo selección segura en varias pestañas ACTIVO',
       statusBarPinsOn: 'Botones fijados visibles en barra de estado',
@@ -1707,6 +1725,7 @@
       exportJsonBtn: 'Exporter JSON',
       importJsonBtn: 'Importer JSON',
       secBehavior: 'Envoi et affichage',
+      autoSelectNewTabLabel: 'Sélectionner automatiquement un nouveau chat ou terminal',
       autoMultiTabLabel: 'Envoyer auto vers l’onglet le plus récent si 2+ ouverts',
       autoMultiTabHelp:
         'Évite de choisir un onglet et envoie au chat le plus récent. Désactivez pour éviter un envoi erroné lorsqu’un onglet en arrière-plan répond.',
@@ -1724,7 +1743,7 @@
       featureRequestBtn: '💡 Demander une fonction',
 
       roadmapNoteHtml:
-        '💡 Dès qu’Orca intégrera l’API d’onglet actif et d’ordre ({link}), l’ordre des cibles correspondra à vos onglets et les envois iront directement vers l’onglet focalisé.',
+        '👍 <b>Envie d’un ciblage auto de l’onglet actif ?</b> Dès qu’Orca fusionnera nos 2 PR ouvertes, Quick Prompts suivra automatiquement votre onglet actif et l’ordre de la barre. Ajoutez un 👍 sur GitHub pour les soutenir : {link}',
       footerToggle: '{key} Panneau',
       footerPinsRange: '{range} Épinglés',
       footerPinsOff: 'Raccourcis désactivés',
@@ -1861,6 +1880,8 @@
       snippetDeleted: 'Extrait supprimé.',
       invalidEmojiInput: 'Saisissez un emoji, Unicode (U+1F3AF) ou code (:tada:).',
       invalidHexInput: 'Saisissez un code HEX valide (ex. #3B82F6).',
+      autoNewTabOn: 'Sélection auto du nouvel onglet ACTIVÉE',
+      autoNewTabOff: 'Sélection auto du nouvel onglet DÉSACTIVÉE',
       autoMultiTabOn: 'Envoi auto vers le dernier onglet ACTIVÉ',
       autoMultiTabOff: 'Mode sélection sûre multi-onglets ACTIVÉ',
       statusBarPinsOn: 'Boutons épinglés affichés dans la barre',
@@ -1977,6 +1998,7 @@
       exportJsonBtn: 'JSON exportieren',
       importJsonBtn: 'JSON importieren',
       secBehavior: 'Senden & Anzeige',
+      autoSelectNewTabLabel: 'Neu geöffneten Chat oder Terminal automatisch auswählen',
       autoMultiTabLabel: 'Bei 2+ Tabs automatisch an den letzten Tab senden',
       autoMultiTabHelp:
         'Überspringt die Tab-Auswahl und sendet an den zuletzt aktiven Chat. Deaktivieren, um versehentliches Senden bei Hintergrund-Antworten zu vermeiden.',
@@ -1994,7 +2016,7 @@
       featureRequestBtn: '💡 Funktionswunsch',
 
       roadmapNoteHtml:
-        '💡 Sobald Orca die API für aktiven Tab und Tab-Reihenfolge ({link}) integriert, entspricht die Zielliste deiner Tab-Leiste und sendet direkt an das fokussierte Fenster.',
+        '👍 <b>Automatisch an den aktiven Tab senden?</b> Sobald Orca unsere 2 offenen PRs übernimmt, folgt Quick Prompts dem fokussierten Tab und der Tab-Reihenfolge. Unterstütze sie mit einem 👍 auf GitHub: {link}',
       footerToggle: '{key} Panel',
       footerPinsRange: '{range} Pins',
       footerPinsOff: 'Pin-Kurzbefehle aus',
@@ -2131,6 +2153,8 @@
       snippetDeleted: 'Snippet gelöscht.',
       invalidEmojiInput: 'Emoji, Unicode (U+1F3AF) oder Shortcode (:tada:) eingeben.',
       invalidHexInput: 'Gültigen HEX-Farbcode eingeben (z. B. #3B82F6).',
+      autoNewTabOn: 'Automatische Auswahl neuer Tabs AN',
+      autoNewTabOff: 'Automatische Auswahl neuer Tabs AUS',
       autoMultiTabOn: 'Multi-Tab Auto-Senden (letzter Chat) AN',
       autoMultiTabOff: 'Multi-Tab sichere Auswahl AN',
       statusBarPinsOn: 'Statusleisten-Pins eingeblendet',
@@ -2247,6 +2271,7 @@
       exportJsonBtn: 'Exportar JSON',
       importJsonBtn: 'Importar JSON',
       secBehavior: 'Envio e exibição',
+      autoSelectNewTabLabel: 'Selecionar automaticamente chat ou terminal recém-aberto',
       autoMultiTabLabel: 'Enviar automaticamente à aba mais recente com 2+ abas',
       autoMultiTabHelp:
         'Pula a escolha de aba e envia ao chat mais recente. Desative para evitar envios errados quando outra aba responder em segundo plano.',
@@ -2264,7 +2289,7 @@
       featureRequestBtn: '💡 Sugerir recurso',
 
       roadmapNoteHtml:
-        '💡 Assim que o Orca integrar a API de aba ativa e ordem ({link}), os destinos seguirão a ordem real das abas e enviarão direto para a aba em foco.',
+        '👍 <b>Quer envio automático para a aba ativa?</b> Assim que o Orca aceitar nossos 2 PRs abertos, o Quick Prompts seguirá a aba em foco e a ordem real das abas. Apoie com um 👍 no GitHub: {link}',
       footerToggle: '{key} Painel',
       footerPinsRange: '{range} Fixos',
       footerPinsOff: 'Atalhos de fixos desativados',
@@ -2401,6 +2426,8 @@
       snippetDeleted: 'Trecho excluído.',
       invalidEmojiInput: 'Digite um emoji, Unicode (U+1F3AF) ou código (:tada:).',
       invalidHexInput: 'Digite um código HEX válido (ex. #3B82F6).',
+      autoNewTabOn: 'Seleção automática de nova aba ATIVA',
+      autoNewTabOff: 'Seleção automática de nova aba INATIVA',
       autoMultiTabOn: 'Envio automático ao chat recente ATIVO',
       autoMultiTabOff: 'Seleção segura multiabas ATIVA',
       statusBarPinsOn: 'Fixados visíveis na barra de status',
@@ -2517,6 +2544,7 @@
       exportJsonBtn: 'Экспорт JSON',
       importJsonBtn: 'Импорт JSON',
       secBehavior: 'Отправка и отображение',
+      autoSelectNewTabLabel: 'Автовыбор нового открытого чата или терминала',
       autoMultiTabLabel: 'Автоотправка в последнюю вкладку при 2+ вкладках',
       autoMultiTabHelp:
         'Пропускает выбор вкладки и отправляет в самый недавний чат. Отключите, чтобы избежать случайной отправки при фоновом ответе другой вкладки.',
@@ -2534,7 +2562,7 @@
       featureRequestBtn: '💡 Предложить идею',
 
       roadmapNoteHtml:
-        '💡 Когда Orca объединит API активной вкладки и порядка вкладок ({link}), порядок целей совпадёт с панелью вкладок, а отправка пойдёт сразу в текущую вкладку.',
+        '👍 <b>Нужна автоотправка в активную вкладку?</b> Когда Orca примет наши 2 открытых PR, Quick Prompts будет автоматически следовать за активной вкладкой и порядком вкладок. Поддержите их 👍 на GitHub: {link}',
       footerToggle: '{key} Панель',
       footerPinsRange: '{range} Закреп.',
       footerPinsOff: 'Клавиши отключены',
@@ -2671,6 +2699,8 @@
       snippetDeleted: 'Сниппет удалён.',
       invalidEmojiInput: 'Введите эмодзи, Unicode (U+1F3AF) или код (:tada:).',
       invalidHexInput: 'Введите корректный HEX-цвет (напр. #3B82F6).',
+      autoNewTabOn: 'Автовыбор новой вкладки ВКЛ',
+      autoNewTabOff: 'Автовыбор новой вкладки ВЫКЛ',
       autoMultiTabOn: 'Автоотправка в недавний чат ВКЛ',
       autoMultiTabOff: 'Безопасный выбор вкладки ВКЛ',
       statusBarPinsOn: 'Кнопки в строке состояния показаны',
@@ -2787,6 +2817,7 @@
       exportJsonBtn: 'JSON dışa aktar',
       importJsonBtn: 'JSON içe aktar',
       secBehavior: 'Gönderme ve Görünüm',
+      autoSelectNewTabLabel: 'Yeni açılan sohbet veya terminali otomatik seç',
       autoMultiTabLabel: '2+ sekme açıkken en son sohbete otomatik gönder',
       autoMultiTabHelp:
         'Çok sekmeli alanlarda sekme seçimini atlayıp en son etkin sohbete gönderir. Arka planda başka sekme yanıtladığında yanlış gönderimi önlemek için kapatın.',
@@ -2804,7 +2835,7 @@
       featureRequestBtn: '💡 Özellik İste',
 
       roadmapNoteHtml:
-        '💡 Orca etkin sekme ve sekme sırası API’sini ({link}) birleştirdiğinde, hedef sırası gerçek sekme çubuğuyla eşleşir ve seçim yapmadan doğrudan odaktaki sekmeye gönderilir.',
+        '👍 <b>Odaktaki sekmeye otomatik göndermek ister misiniz?</b> Orca açık 2 PR’ımızı birleştirdiğinde Quick Prompts etkin sekmeyi ve sekme sırasını otomatik takip eder. GitHub’da 👍 bırakarak destek olun: {link}',
       footerToggle: '{key} Panel',
       footerPinsRange: '{range} Sabit',
       footerPinsOff: 'Sabit kısayolları kapalı',
@@ -2941,6 +2972,8 @@
       snippetDeleted: 'Metin silindi.',
       invalidEmojiInput: 'Bir emoji, Unicode (U+1F3AF) veya kısa kod (:tada:) girin.',
       invalidHexInput: 'Geçerli bir HEX renk kodu girin (örn. #3B82F6).',
+      autoNewTabOn: 'Yeni sekme otomatik seçimi AÇIK',
+      autoNewTabOff: 'Yeni sekme otomatik seçimi KAPALI',
       autoMultiTabOn: 'Çok sekmeli otomatik gönderim (en son) AÇIK',
       autoMultiTabOff: 'Çok sekmeli güvenli seçim AÇIK',
       statusBarPinsOn: 'Alt durum çubuğu sabitleri AÇIK',
