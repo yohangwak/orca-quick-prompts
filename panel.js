@@ -226,6 +226,7 @@
     if (!els.activeTabRoadmapNote) return
     if (hostSupportsActiveAgent && hostSupportsTabs) {
       els.activeTabRoadmapNote.classList.add('hidden')
+      syncSettingsModalHeight()
       return
     }
     els.activeTabRoadmapNote.classList.remove('hidden')
@@ -241,6 +242,7 @@
       `<button type="button" class="inline-link-btn" data-external-url="${issueUrl}">Issue #55425</button>` +
       `</span>`
     els.activeTabRoadmapNote.innerHTML = tr('roadmapNoteHtml', { link: linkHtml })
+    syncSettingsModalHeight()
   }
 
   function renderShortcutHints() {
@@ -365,6 +367,7 @@
       `<p>${tr('helpInsertAutoNote', { link: composerLinkHtml })}</p>` +
       `</div>` +
       `<p class="help-text">${tr('helpCustomizeLine', { mod: escapeHtml(modSettings) })}</p>`
+    syncSettingsModalHeight()
   }
 
   function getPinnedSlots() {
@@ -2657,9 +2660,48 @@
       row.append(handle, input, countBadge, orderBtns, delBtn)
       els.folderManagerList.appendChild(row)
     })
+    syncSettingsModalHeight()
   }
 
   let activeSettingsTab = 'general'
+
+  function syncSettingsModalHeight() {
+    if (!els.settingsModal || els.settingsModal.classList.contains('hidden')) return
+    const dialog = els.settingsModal.querySelector('.settings-modal')
+    const head = dialog?.querySelector('.modal-head')
+    const tabs = dialog?.querySelector('.settings-tabs')
+    const body = dialog?.querySelector('.settings-modal-body')
+    if (!dialog || !head || !tabs || !body || !els.settingsTabPanels.length) return
+
+    dialog.style.setProperty('--settings-modal-height', 'auto')
+    for (const panel of els.settingsTabPanels) {
+      panel.classList.add('hidden')
+    }
+
+    let maxPanelH = 0
+    for (const panel of els.settingsTabPanels) {
+      panel.classList.remove('hidden')
+      const rectH = Math.ceil(panel.getBoundingClientRect().height)
+      const scrollH = Math.ceil(panel.scrollHeight)
+      maxPanelH = Math.max(maxPanelH, rectH, scrollH)
+      panel.classList.add('hidden')
+    }
+
+    for (const panel of els.settingsTabPanels) {
+      panel.classList.toggle('hidden', panel.dataset.settingsPanel !== activeSettingsTab)
+    }
+
+    const bodyStyle = getComputedStyle(body)
+    const dialogStyle = getComputedStyle(dialog)
+    const padY = (parseFloat(bodyStyle.paddingTop) || 0) + (parseFloat(bodyStyle.paddingBottom) || 0)
+    const borderY = (parseFloat(dialogStyle.borderTopWidth) || 0) + (parseFloat(dialogStyle.borderBottomWidth) || 0)
+    const headH = Math.ceil(head.getBoundingClientRect().height)
+    const tabsH = Math.ceil(tabs.getBoundingClientRect().height)
+    const totalH = headH + tabsH + Math.ceil(padY + borderY) + maxPanelH
+    if (totalH > 0) {
+      dialog.style.setProperty('--settings-modal-height', `${totalH}px`)
+    }
+  }
 
   function setSettingsTab(tabId) {
     const valid = ['general', 'folders', 'shortcuts'].includes(tabId) ? tabId : 'general'
@@ -2672,6 +2714,8 @@
     for (const panel of els.settingsTabPanels) {
       panel.classList.toggle('hidden', panel.dataset.settingsPanel !== valid)
     }
+    const body = els.settingsModal?.querySelector('.settings-modal-body')
+    if (body) body.scrollTop = 0
   }
 
   function openSettingsModal(tabId) {
@@ -2693,6 +2737,7 @@
     }
     els.syncPathInput.value = settings.syncFilePath || ''
     els.settingsModal.classList.remove('hidden')
+    syncSettingsModalHeight()
   }
 
   function closeSettingsModal() {
@@ -3222,7 +3267,10 @@
     { capture: true }
   )
   window.addEventListener('blur', closeCardContextMenu)
-  window.addEventListener('resize', closeCardContextMenu)
+  window.addEventListener('resize', () => {
+    closeCardContextMenu()
+    syncSettingsModalHeight()
+  })
 
   document.addEventListener('keydown', (e) => {
     const isSnippetModalOpen = !els.snippetModal.classList.contains('hidden')

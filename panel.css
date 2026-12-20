@@ -2145,9 +2145,9 @@ body {
   flex-shrink: 0;
 }
 
-/* 설정 모달 3탭 (내용 전체 표시, 작은 창에서만 스크롤) */
+/* 설정 모달 3탭 (최대 탭 높이로 고정해 탭 전환 시 크기 흔들림 방지, 작은 창에서만 스크롤) */
 .settings-modal {
-  height: auto;
+  height: var(--settings-modal-height, auto);
   max-height: 94%;
 }
 
@@ -2199,6 +2199,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .settings-about {
