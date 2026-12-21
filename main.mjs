@@ -6,6 +6,7 @@ import {
   normalizeState,
   readSyncFile,
   renderTemplate,
+  reseedUntouchedState,
   resolvePinnedSlots,
   toneToStatusBarTone,
   writeSyncFile
@@ -42,9 +43,11 @@ export async function deactivate() {
 
 export default async function activate(orca) {
   let uiLocale = resolveLocale(process.env.LC_ALL || process.env.LANG || Intl.DateTimeFormat().resolvedOptions().locale || 'en')
+  let hasConfirmedUiLocale = false
   let tr = createTranslator(uiLocale)
 
-  function setUiLocale(raw) {
+  function setUiLocale(raw, { confirmed = false } = {}) {
+    if (confirmed) hasConfirmedUiLocale = true
     const next = resolveLocale(raw)
     if (next !== uiLocale) {
       uiLocale = next
@@ -165,35 +168,54 @@ export default async function activate(orca) {
     try {
       const res = await orca.host.call('storage.get', { key: STORAGE_KEY })
       if (res && res.value) {
-        stored = normalizeState(res.value)
+        stored = normalizeState(res.value, uiLocale)
       }
     } catch (err) {
       orca.log(`storage.get failed: ${err?.message || err}`)
     }
 
     let next = stored || createDefaultState(uiLocale)
+    let loadedFromSyncFile = false
 
     if (preferSyncFile && settings.syncFilePath) {
       const fromFile = readSyncFile(settings.syncFilePath)
       if (fromFile && fromFile.state.updatedAt > (stored ? stored.updatedAt : 0)) {
         next = fromFile.state
+        loadedFromSyncFile = true
         try {
           await orca.host.call('storage.set', { key: STORAGE_KEY, value: next })
         } catch {
           // Ignore storage write error
         }
-      } else if (!fromFile && stored) {
+      }
+    }
+
+    if (hasConfirmedUiLocale && !loadedFromSyncFile) {
+      const reseeded = stored ? reseedUntouchedState(next, uiLocale) : null
+      if (reseeded) {
+        next = reseeded
+        try {
+          await orca.host.call('storage.set', { key: STORAGE_KEY, value: next })
+        } catch {
+          // Ignore storage write error
+        }
+      } else if (!stored) {
+        try {
+          await orca.host.call('storage.set', { key: STORAGE_KEY, value: next })
+        } catch {
+          // Ignore initial seed error
+        }
+      }
+    }
+
+    if (preferSyncFile && settings.syncFilePath && !loadedFromSyncFile && (stored || hasConfirmedUiLocale)) {
+      const existingFile = readSyncFile(settings.syncFilePath)
+      if (!existingFile) {
         try {
           writeSyncFile(settings.syncFilePath, next)
         } catch (err) {
           orca.log(`initial syncFile write failed: ${err?.message || err}`)
         }
-      }
-    } else if (!stored) {
-      try {
-        await orca.host.call('storage.set', { key: STORAGE_KEY, value: next })
-      } catch {
-        // Ignore initial seed error
       }
     }
 
@@ -1740,7 +1762,7 @@ export default async function activate(orca) {
   // Panel RPC handlers
   orca.panels.handle('state.get', async (input) => {
     if (input && typeof input.locale === 'string' && input.locale.trim()) {
-      setUiLocale(input.locale.trim())
+      setUiLocale(input.locale.trim(), { confirmed: true })
     }
     refreshShortcuts(false)
     await loadState(true)
@@ -1749,7 +1771,11 @@ export default async function activate(orca) {
 
   orca.panels.handle('locale.sync', async (input) => {
     if (input && typeof input.locale === 'string' && input.locale.trim()) {
-      if (setUiLocale(input.locale.trim())) {
+      const changed = setUiLocale(input.locale.trim(), { confirmed: true })
+      const reseeded = reseedUntouchedState(state, uiLocale)
+      if (reseeded) {
+        await persistState(reseeded)
+      } else if (changed) {
         await syncStatusBar()
       }
     }

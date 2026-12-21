@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { DEFAULT_SAMPLES, resolveLocale } from './i18n.mjs'
+import { DEFAULT_SAMPLES, SUPPORTED_LOCALES, resolveLocale } from './i18n.mjs'
 
 export const STORAGE_KEY = 'quick_prompts_data_v1'
 export const MAX_PINNED_SLOTS = 8
@@ -239,6 +239,60 @@ export function createDefaultState(lang = 'en') {
       })
     })()
   }
+}
+
+export function detectUntouchedSampleLocale(state) {
+  if (!state || typeof state !== 'object') return null
+  if (!Array.isArray(state.folders) || !Array.isArray(state.snippets)) return null
+  for (const locale of SUPPORTED_LOCALES) {
+    const sample = DEFAULT_SAMPLES[locale]
+    if (!sample) continue
+    if (state.folders.length !== sample.folders.length) continue
+    if (state.snippets.length !== sample.snippets.length) continue
+    const foldersMatch = sample.folders.every(
+      (f, i) => state.folders[i]?.id === f.id && state.folders[i]?.name === f.name
+    )
+    if (!foldersMatch) continue
+    let nextPinSlot = 1
+    const snippetsMatch = sample.snippets.every((s, i) => {
+      const cur = state.snippets[i]
+      if (!cur) return false
+      const expectedPinned = Boolean(s.pinned) && nextPinSlot <= MAX_PINNED_SLOTS
+      const expectedPinSlot = expectedPinned ? nextPinSlot++ : null
+      return (
+        cur.id === s.id &&
+        cur.label === s.label &&
+        cur.text === s.text &&
+        cur.folderId === s.folderId &&
+        cur.scope === 'global' &&
+        cur.projectName === null &&
+        cur.mode === 'send' &&
+        cur.pinned === expectedPinned &&
+        cur.pinSlot === expectedPinSlot &&
+        cur.confirm === false &&
+        cur.icon === '' &&
+        cur.tone === (s.tone || 'neutral')
+      )
+    })
+    if (snippetsMatch) return locale
+  }
+  return null
+}
+
+export function reseedUntouchedState(state, targetLocale) {
+  const target = resolveLocale(targetLocale)
+  const matched = detectUntouchedSampleLocale(state)
+  if (!matched || matched === target) return null
+  const usageById = new Map(
+    state.snippets.map((s) => [s.id, { useCount: s.useCount || 0, lastUsedAt: s.lastUsedAt || 0 }])
+  )
+  const fresh = createDefaultState(target)
+  fresh.ui = state.ui ? { ...fresh.ui, ...state.ui } : fresh.ui
+  fresh.snippets = fresh.snippets.map((s) => {
+    const usage = usageById.get(s.id)
+    return usage ? { ...s, useCount: usage.useCount, lastUsedAt: usage.lastUsedAt } : s
+  })
+  return fresh
 }
 
 export function normalizeState(raw, lang = 'en') {

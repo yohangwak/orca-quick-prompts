@@ -3053,7 +3053,7 @@
       snippets: [
         { id: 's-proceed', label: '권장대로 진행', text: '너의 제안 권장 대로 모두 진행해줘', folderId: 'f-approve', pinned: true, tone: 'accent' },
         { id: 's-compact', label: '/compact', text: '/compact', folderId: 'f-slash', pinned: true, tone: 'neutral' },
-        { id: 's-push', label: '올려줘', text: '올려줘', folderId: 'f-git', pinned: true, tone: 'success' },
+        { id: 's-push', label: 'Push & PR', text: '변경사항을 커밋·푸시하고 PR을 열어줘.', folderId: 'f-git', pinned: true, tone: 'success' },
         { id: 's-test', label: '테스트 후 요약', text: '변경된 부분 테스트 돌리고 결과만 요약해줘', folderId: 'f-review', pinned: false, tone: 'neutral' },
         { id: 's-branch-review', label: '브랜치 리뷰', text: '{{branch}} 브랜치 변경사항 리뷰하고 핵심 문제점만 정리해줘', folderId: 'f-review', pinned: false, tone: 'neutral' },
         { id: 's-error-clip', label: '에러 분석(클립보드)', text: '아래 에러 원인 분석하고 해결 방법 알려줘:\n\n{{clipboard}}', folderId: 'f-review', pinned: false, tone: 'warning' }
