@@ -1879,6 +1879,58 @@ body {
   display: none;
 }
 
+.sync-status-pill {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--muted-fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 7px;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sync-status-pill:empty {
+  display: none;
+}
+
+.sync-status-pill.is-live {
+  color: var(--success-fg, #22c55e);
+  border-color: color-mix(in srgb, var(--success-fg, #22c55e) 35%, var(--border));
+}
+
+.sync-status-pill.is-error {
+  color: var(--danger-fg-strong);
+  border-color: color-mix(in srgb, var(--danger-fg-strong) 40%, var(--border));
+}
+
+.sync-label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sync-conflict-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 9px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--warning-fg, #eab308) 45%, var(--border));
+  background: color-mix(in srgb, var(--warning-fg, #eab308) 8%, var(--bg));
+}
+
+.sync-conflict-text {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--fg);
+}
+
 .folder-mgr-list {
   display: flex;
   flex-direction: column;

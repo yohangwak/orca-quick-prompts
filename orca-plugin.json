@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "quick-prompts",
   "name": "Quick Prompts",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "description": "Save reusable prompts and commands, then send them in one click or shortcut.",
   "author": {
     "name": "Yohan Gwak",

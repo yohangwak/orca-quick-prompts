@@ -10,7 +10,7 @@
   let tr = i18nApi.createTranslator(currentLocale)
   const isMac = /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent || '')
 
-  let state = { version: 1, updatedAt: 0, ui: { viewMode: 'tile', smartTop: true, collapsedFolders: [] }, folders: [], snippets: [] }
+  let state = { version: 1, updatedAt: 0, ui: { viewMode: 'tile', smartTop: false, collapsedFolders: [] }, folders: [], snippets: [] }
   let settings = {
     syncFilePath: '',
     steerRunningChat: false,
@@ -190,6 +190,13 @@
     addFolderBtn: document.getElementById('addFolderBtn'),
     syncPathInput: document.getElementById('syncPathInput'),
     saveSyncPathBtn: document.getElementById('saveSyncPathBtn'),
+    syncStatusBadge: document.getElementById('syncStatusBadge'),
+    fillIcloudPathBtn: document.getElementById('fillIcloudPathBtn'),
+    syncConflictBox: document.getElementById('syncConflictBox'),
+    syncConflictText: document.getElementById('syncConflictText'),
+    syncConflictPullBtn: document.getElementById('syncConflictPullBtn'),
+    syncConflictPushBtn: document.getElementById('syncConflictPushBtn'),
+    syncConflictCancelBtn: document.getElementById('syncConflictCancelBtn'),
     syncNowBtn: document.getElementById('syncNowBtn'),
     exportJsonBtn: document.getElementById('exportJsonBtn'),
     importJsonBtn: document.getElementById('importJsonBtn'),
@@ -199,6 +206,46 @@
     bugReportBtn: document.getElementById('bugReportBtn'),
     featureRequestBtn: document.getElementById('featureRequestBtn'),
     githubRepoBtn: document.getElementById('githubRepoBtn')
+  }
+
+  let syncStatus = { active: false, watching: false, filePath: null, lastSyncedAt: 0, error: null, suggestedIcloudPath: null }
+  let pendingSyncConflict = null
+
+  function renderSyncUi() {
+    if (els.syncStatusBadge) {
+      els.syncStatusBadge.classList.remove('is-live', 'is-error')
+      if (!settings.syncFilePath && !syncStatus?.active) {
+        els.syncStatusBadge.textContent = ''
+        els.syncStatusBadge.title = ''
+      } else if (syncStatus?.error) {
+        els.syncStatusBadge.textContent = tr('syncStatusError')
+        els.syncStatusBadge.title = syncStatus.error
+        els.syncStatusBadge.classList.add('is-error')
+      } else if (syncStatus?.watching) {
+        els.syncStatusBadge.textContent = `● ${tr('syncStatusWatching')}`
+        els.syncStatusBadge.title = syncStatus.filePath || settings.syncFilePath || ''
+        els.syncStatusBadge.classList.add('is-live')
+      } else {
+        els.syncStatusBadge.textContent = `● ${tr('syncStatusConnected')}`
+        els.syncStatusBadge.title = syncStatus?.filePath || settings.syncFilePath || ''
+        els.syncStatusBadge.classList.add('is-live')
+      }
+    }
+    if (els.fillIcloudPathBtn) {
+      const showIcloud = Boolean(syncStatus?.suggestedIcloudPath && !settings.syncFilePath)
+      els.fillIcloudPathBtn.classList.toggle('hidden', !showIcloud)
+    }
+    if (els.syncConflictBox) {
+      if (pendingSyncConflict) {
+        els.syncConflictText.textContent = tr('syncConflictPrompt', {
+          fileCount: pendingSyncConflict.fileCount,
+          localCount: pendingSyncConflict.localCount
+        })
+        els.syncConflictBox.classList.remove('hidden')
+      } else {
+        els.syncConflictBox.classList.add('hidden')
+      }
+    }
   }
 
   function applyStaticI18n() {
@@ -220,6 +267,7 @@
     els.saveSnippetBtn.textContent = tr('saveWithMod', { mod: modSave })
     renderRoadmapNote()
     renderShortcutHints()
+    renderSyncUi()
   }
 
   function renderRoadmapNote() {
@@ -1960,7 +2008,7 @@
       )
     }
 
-    if (!searching && state.ui?.smartTop !== false) {
+    if (!searching && Boolean(state.ui?.smartTop)) {
       const topUsed = visible
         .filter((s) => (s.useCount || 0) > 0)
         .sort((a, b) => (b.useCount - a.useCount) || (b.lastUsedAt - a.lastUsedAt))
@@ -2731,11 +2779,13 @@
     if (els.showStatusBarPinsCheck) {
       els.showStatusBarPinsCheck.checked = settings.showStatusBarPins !== false
     }
-    els.smartTopCheck.checked = state.ui?.smartTop !== false
+    els.smartTopCheck.checked = Boolean(state.ui?.smartTop)
     if (els.hoverPreviewCheck) {
       els.hoverPreviewCheck.checked = state.ui?.hoverPreview !== false
     }
     els.syncPathInput.value = settings.syncFilePath || ''
+    pendingSyncConflict = null
+    renderSyncUi()
     els.settingsModal.classList.remove('hidden')
     syncSettingsModalHeight()
   }
@@ -3065,22 +3115,82 @@
     }
   })
 
-  els.saveSyncPathBtn.addEventListener('click', async () => {
+  async function applySyncPath(pathVal, syncStrategy = null) {
     try {
-      const pathVal = els.syncPathInput.value.trim()
-      const res = await req('settings.update', { key: 'syncFilePath', value: pathVal })
+      const payload = { key: 'syncFilePath', value: pathVal }
+      if (syncStrategy) payload.syncStrategy = syncStrategy
+      const res = await req('settings.update', payload)
+      if (res?.syncStatus) syncStatus = res.syncStatus
+      if (res?.ok === false) {
+        pendingSyncConflict = null
+        renderSyncUi()
+        showToast(tr('syncInvalidFile', { msg: res.error || 'Unknown error' }), true)
+        return
+      }
+      if (res?.needsResolution && res.conflict) {
+        pendingSyncConflict = res.conflict
+        renderSyncUi()
+        els.syncConflictBox?.scrollIntoView({ block: 'nearest' })
+        return
+      }
+      pendingSyncConflict = null
       if (res?.settings) settings = res.settings
       if (res?.state) state = res.state
+      els.syncPathInput.value = settings.syncFilePath || ''
       render()
-      showToast(pathVal ? tr('syncPathSaved', { path: pathVal }) : tr('syncDisabled'))
+      renderFolderManager()
+      renderSyncUi()
+      if (!pathVal || res?.syncAction === 'disabled') {
+        showToast(tr('syncDisabled'))
+      } else if (res?.syncAction === 'pulled') {
+        showToast(tr('syncLoadedFrom', { path: res.filePath || pathVal }))
+      } else if (res?.syncAction === 'connected') {
+        showToast(tr('syncConnected', { path: res.filePath || pathVal }))
+      } else {
+        showToast(tr('syncPathSaved', { path: res?.filePath || pathVal }))
+      }
     } catch (err) {
       showToast(tr('syncPathFailed', { msg: err?.message || err }), true)
     }
+  }
+
+  els.saveSyncPathBtn.addEventListener('click', () => {
+    void applySyncPath(els.syncPathInput.value.trim())
+  })
+
+  els.fillIcloudPathBtn?.addEventListener('click', () => {
+    if (!syncStatus?.suggestedIcloudPath) return
+    els.syncPathInput.value = syncStatus.suggestedIcloudPath
+    els.syncPathInput.focus()
+    els.syncPathInput.setSelectionRange(els.syncPathInput.value.length, els.syncPathInput.value.length)
+  })
+
+  els.syncConflictPullBtn?.addEventListener('click', () => {
+    if (!pendingSyncConflict) return
+    void applySyncPath(pendingSyncConflict.rawPath, 'pull')
+  })
+
+  els.syncConflictPushBtn?.addEventListener('click', () => {
+    if (!pendingSyncConflict) return
+    void applySyncPath(pendingSyncConflict.rawPath, 'push')
+  })
+
+  els.syncConflictCancelBtn?.addEventListener('click', () => {
+    pendingSyncConflict = null
+    els.syncPathInput.value = settings.syncFilePath || ''
+    renderSyncUi()
   })
 
   els.syncNowBtn.addEventListener('click', async () => {
     try {
       const res = await req('sync.now')
+      if (res?.syncStatus) syncStatus = res.syncStatus
+      if (res?.state) {
+        state = res.state
+        render()
+        renderFolderManager()
+      }
+      renderSyncUi()
       showToast(res?.message || tr('syncedDefault'), !res?.ok)
     } catch (err) {
       showToast(tr('syncFailed', { msg: err?.message || err }), true)
@@ -3461,12 +3571,23 @@
     window.orca.plugin.on('state.changed', (payload) => {
       if (payload?.state) state = payload.state
       if (payload?.settings) settings = payload.settings
+      if (payload?.syncStatus) syncStatus = payload.syncStatus
       render()
+      renderSyncUi()
+      if (payload?.syncedFromExternal) {
+        showToast(tr('syncAutoPulled'))
+      }
       if (
         !els.settingsModal.classList.contains('hidden') &&
         !els.folderManagerList.contains(document.activeElement)
       ) {
         renderFolderManager()
+      }
+    })
+    window.orca.plugin.on('sync.status', (payload) => {
+      if (payload?.syncStatus) {
+        syncStatus = payload.syncStatus
+        renderSyncUi()
       }
     })
     window.orca.plugin.on('targets.changed', (payload) => {
@@ -3513,9 +3634,11 @@
       if (data?.state) state = data.state
       if (data?.settings) settings = data.settings
       if (data?.shortcuts) shortcuts = data.shortcuts
+      if (data?.syncStatus) syncStatus = data.syncStatus
       if (data?.pluginVersion && els.pluginVersionBadge) {
         els.pluginVersionBadge.textContent = `v${data.pluginVersion}`
       }
+      renderSyncUi()
       syncLocale(true)
     } catch (err) {
       showToast(tr('initFailed', { msg: err?.message || err }), true)

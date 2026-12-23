@@ -292,7 +292,18 @@
       snippetNotFound: 'Snippet not found.',
       syncPathNotConfigured: 'Sync file path is not configured.',
       syncLoadedFrom: 'Loaded from {path}',
-      syncSavedTo: 'Saved to {path}'
+      syncSavedTo: 'Saved to {path}',
+      syncStatusWatching: 'Auto-syncing',
+      syncStatusConnected: 'Connected',
+      syncStatusError: 'Sync error',
+      syncIcloudBtn: 'Use iCloud path',
+      syncAlreadyUpToDate: 'Already up to date.',
+      syncAutoPulled: 'Synced updates from another machine.',
+      syncInvalidFile: 'Sync file could not be read: {msg}',
+      syncConflictPrompt: 'Existing sync file ({fileCount} snippets) differs from local ({localCount}). Choose how to connect:',
+      syncUseFileBtn: 'Load existing file (Recommended)',
+      syncUseLocalBtn: 'Overwrite with local',
+      syncConnected: 'Sync connected: {path}'
     },
 
     ko: {
@@ -565,7 +576,18 @@
       snippetNotFound: '문구를 찾을 수 없습니다.',
       syncPathNotConfigured: '동기화 파일 경로가 설정되지 않았습니다.',
       syncLoadedFrom: '파일에서 불러옴: {path}',
-      syncSavedTo: '파일로 저장됨: {path}'
+      syncSavedTo: '파일로 저장됨: {path}',
+      syncStatusWatching: '자동 동기화 중',
+      syncStatusConnected: '연결됨',
+      syncStatusError: '동기화 오류',
+      syncIcloudBtn: 'iCloud 경로 채우기',
+      syncAlreadyUpToDate: '이미 최신 상태입니다.',
+      syncAutoPulled: '다른 기기의 변경사항을 자동으로 불러왔습니다.',
+      syncInvalidFile: '동기화 파일을 읽을 수 없습니다: {msg}',
+      syncConflictPrompt: '기존 동기화 파일({fileCount}개)과 현재 목록({localCount}개)이 다릅니다. 연결 방식을 선택하세요:',
+      syncUseFileBtn: '기존 파일 불러오기 (권장)',
+      syncUseLocalBtn: '현재 목록으로 덮어쓰기',
+      syncConnected: '동기화 연결됨: {path}'
     },
 
     ja: {
@@ -838,7 +860,18 @@
       snippetNotFound: 'スニペットが見つかりません。',
       syncPathNotConfigured: '同期ファイルパスが設定されていません。',
       syncLoadedFrom: '読み込みました: {path}',
-      syncSavedTo: '保存しました: {path}'
+      syncSavedTo: '保存しました: {path}',
+      syncStatusWatching: '自動同期中',
+      syncStatusConnected: '接続済み',
+      syncStatusError: '同期エラー',
+      syncIcloudBtn: 'iCloud パスを入力',
+      syncAlreadyUpToDate: 'すでに最新です。',
+      syncAutoPulled: '別の端末の変更を自動で読み込みました。',
+      syncInvalidFile: '同期ファイルを読み込めません: {msg}',
+      syncConflictPrompt: '既存の同期ファイル（{fileCount}件）とローカル（{localCount}件）の内容が異なります。接続方法を選択してください:',
+      syncUseFileBtn: '既存ファイルを読み込む（推奨）',
+      syncUseLocalBtn: 'ローカルで上書き',
+      syncConnected: '同期を接続しました: {path}'
     },
 
     zh: {
@@ -1111,7 +1144,18 @@
       snippetNotFound: '未找到该常用语。',
       syncPathNotConfigured: '尚未配置同步文件路径。',
       syncLoadedFrom: '已从文件加载: {path}',
-      syncSavedTo: '已保存到文件: {path}'
+      syncSavedTo: '已保存到文件: {path}',
+      syncStatusWatching: '自动同步中',
+      syncStatusConnected: '已连接',
+      syncStatusError: '同步错误',
+      syncIcloudBtn: '填入 iCloud 路径',
+      syncAlreadyUpToDate: '已是最新状态。',
+      syncAutoPulled: '已自动同步来自其他设备的更新。',
+      syncInvalidFile: '无法读取同步文件: {msg}',
+      syncConflictPrompt: '现有同步文件（{fileCount} 条）与本地（{localCount} 条）不同。请选择连接方式：',
+      syncUseFileBtn: '加载现有文件（推荐）',
+      syncUseLocalBtn: '用本地内容覆盖',
+      syncConnected: '已连接同步: {path}'
     },
 
     'zh-Hant': {
@@ -1384,7 +1428,18 @@
       snippetNotFound: '找不到此常用語。',
       syncPathNotConfigured: '尚未設定同步檔案路徑。',
       syncLoadedFrom: '已從檔案載入: {path}',
-      syncSavedTo: '已儲存至檔案: {path}'
+      syncSavedTo: '已儲存至檔案: {path}',
+      syncStatusWatching: '自動同步中',
+      syncStatusConnected: '已連線',
+      syncStatusError: '同步錯誤',
+      syncIcloudBtn: '填入 iCloud 路徑',
+      syncAlreadyUpToDate: '已是最新狀態。',
+      syncAutoPulled: '已自動同步來自其他裝置的更新。',
+      syncInvalidFile: '無法讀取同步檔案: {msg}',
+      syncConflictPrompt: '現有同步檔案（{fileCount} 筆）與本機（{localCount} 筆）不同。請選擇連線方式：',
+      syncUseFileBtn: '載入現有檔案（建議）',
+      syncUseLocalBtn: '以本機內容覆寫',
+      syncConnected: '已連線同步: {path}'
     },
 
     es: {
@@ -1657,7 +1712,18 @@
       snippetNotFound: 'Fragmento no encontrado.',
       syncPathNotConfigured: 'Ruta de sincronización no configurada.',
       syncLoadedFrom: 'Cargado desde {path}',
-      syncSavedTo: 'Guardado en {path}'
+      syncSavedTo: 'Guardado en {path}',
+      syncStatusWatching: 'Sincronización auto',
+      syncStatusConnected: 'Conectado',
+      syncStatusError: 'Error de sync',
+      syncIcloudBtn: 'Usar ruta de iCloud',
+      syncAlreadyUpToDate: 'Ya está actualizado.',
+      syncAutoPulled: 'Cambios sincronizados desde otro equipo.',
+      syncInvalidFile: 'No se pudo leer el archivo de sincronización: {msg}',
+      syncConflictPrompt: 'El archivo existente ({fileCount} fragmentos) difiere de los locales ({localCount}). Elige cómo conectar:',
+      syncUseFileBtn: 'Cargar archivo existente (Recomendado)',
+      syncUseLocalBtn: 'Sobrescribir con locales',
+      syncConnected: 'Sincronización conectada: {path}'
     },
 
     fr: {
@@ -1930,7 +1996,18 @@
       snippetNotFound: 'Extrait introuvable.',
       syncPathNotConfigured: 'Aucun chemin de synchronisation configuré.',
       syncLoadedFrom: 'Chargé depuis {path}',
-      syncSavedTo: 'Enregistré dans {path}'
+      syncSavedTo: 'Enregistré dans {path}',
+      syncStatusWatching: 'Synchro auto',
+      syncStatusConnected: 'Connecté',
+      syncStatusError: 'Erreur synchro',
+      syncIcloudBtn: 'Chemin iCloud',
+      syncAlreadyUpToDate: 'Déjà à jour.',
+      syncAutoPulled: 'Mises à jour synchronisées depuis un autre appareil.',
+      syncInvalidFile: 'Impossible de lire le fichier de synchronisation : {msg}',
+      syncConflictPrompt: 'Le fichier existant ({fileCount} extraits) diffère du local ({localCount}). Choisissez comment connecter :',
+      syncUseFileBtn: 'Charger le fichier existant (Recommandé)',
+      syncUseLocalBtn: 'Écraser avec le local',
+      syncConnected: 'Synchronisation connectée : {path}'
     },
 
     de: {
@@ -2203,7 +2280,18 @@
       snippetNotFound: 'Snippet nicht gefunden.',
       syncPathNotConfigured: 'Kein Sync-Dateipfad konfiguriert.',
       syncLoadedFrom: 'Geladen von {path}',
-      syncSavedTo: 'Gespeichert unter {path}'
+      syncSavedTo: 'Gespeichert unter {path}',
+      syncStatusWatching: 'Auto-Sync aktiv',
+      syncStatusConnected: 'Verbunden',
+      syncStatusError: 'Sync-Fehler',
+      syncIcloudBtn: 'iCloud-Pfad einfügen',
+      syncAlreadyUpToDate: 'Bereits auf dem neuesten Stand.',
+      syncAutoPulled: 'Änderungen von einem anderen Gerät synchronisiert.',
+      syncInvalidFile: 'Sync-Datei konnte nicht gelesen werden: {msg}',
+      syncConflictPrompt: 'Die vorhandene Datei ({fileCount} Snippets) unterscheidet sich von den lokalen ({localCount}). Wähle eine Aktion:',
+      syncUseFileBtn: 'Vorhandene Datei laden (Empfohlen)',
+      syncUseLocalBtn: 'Mit lokalen Daten überschreiben',
+      syncConnected: 'Sync verbunden: {path}'
     },
 
     pt: {
@@ -2476,7 +2564,18 @@
       snippetNotFound: 'Trecho não encontrado.',
       syncPathNotConfigured: 'Caminho de sincronização não configurado.',
       syncLoadedFrom: 'Carregado de {path}',
-      syncSavedTo: 'Salvo em {path}'
+      syncSavedTo: 'Salvo em {path}',
+      syncStatusWatching: 'Sincronização auto',
+      syncStatusConnected: 'Conectado',
+      syncStatusError: 'Erro de sync',
+      syncIcloudBtn: 'Usar caminho do iCloud',
+      syncAlreadyUpToDate: 'Já está atualizado.',
+      syncAutoPulled: 'Alterações sincronizadas de outro dispositivo.',
+      syncInvalidFile: 'Não foi possível ler o arquivo de sincronização: {msg}',
+      syncConflictPrompt: 'O arquivo existente ({fileCount} trechos) difere dos locais ({localCount}). Escolha como conectar:',
+      syncUseFileBtn: 'Carregar arquivo existente (Recomendado)',
+      syncUseLocalBtn: 'Sobrescrever com locais',
+      syncConnected: 'Sincronização conectada: {path}'
     },
 
     ru: {
@@ -2749,7 +2848,18 @@
       snippetNotFound: 'Сниппет не найден.',
       syncPathNotConfigured: 'Путь к файлу синхронизации не задан.',
       syncLoadedFrom: 'Загружено из {path}',
-      syncSavedTo: 'Сохранено в {path}'
+      syncSavedTo: 'Сохранено в {path}',
+      syncStatusWatching: 'Автосинхронизация',
+      syncStatusConnected: 'Подключено',
+      syncStatusError: 'Ошибка синхр.',
+      syncIcloudBtn: 'Путь iCloud',
+      syncAlreadyUpToDate: 'Уже актуально.',
+      syncAutoPulled: 'Обновления синхронизированы с другого устройства.',
+      syncInvalidFile: 'Не удалось прочитать файл синхронизации: {msg}',
+      syncConflictPrompt: 'Существующий файл ({fileCount} сниппетов) отличается от локальных ({localCount}). Выберите действие:',
+      syncUseFileBtn: 'Загрузить существующий файл (Рекомендуется)',
+      syncUseLocalBtn: 'Перезаписать локальными',
+      syncConnected: 'Синхронизация подключена: {path}'
     },
 
     tr: {
@@ -3022,7 +3132,18 @@
       snippetNotFound: 'Metin bulunamadı.',
       syncPathNotConfigured: 'Eşitleme dosya yolu yapılandırılmadı.',
       syncLoadedFrom: 'Şuradan yüklendi: {path}',
-      syncSavedTo: 'Şuraya kaydedildi: {path}'
+      syncSavedTo: 'Şuraya kaydedildi: {path}',
+      syncStatusWatching: 'Otomatik eşitleme',
+      syncStatusConnected: 'Bağlı',
+      syncStatusError: 'Eşitleme hatası',
+      syncIcloudBtn: 'iCloud yolunu doldur',
+      syncAlreadyUpToDate: 'Zaten güncel.',
+      syncAutoPulled: 'Başka cihazdaki değişiklikler otomatik eşitlendi.',
+      syncInvalidFile: 'Eşitleme dosyası okunamadı: {msg}',
+      syncConflictPrompt: 'Mevcut dosya ({fileCount} parçacık) yerelden ({localCount}) farklı. Nasıl bağlanacağını seçin:',
+      syncUseFileBtn: 'Mevcut dosyayı yükle (Önerilen)',
+      syncUseLocalBtn: 'Yerel verilerle üzerine yaz',
+      syncConnected: 'Eşitleme bağlandı: {path}'
     }
   }
 

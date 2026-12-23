@@ -1,10 +1,11 @@
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DEFAULT_SAMPLES, SUPPORTED_LOCALES, resolveLocale } from './i18n.mjs'
 
 export const STORAGE_KEY = 'quick_prompts_data_v1'
 export const MAX_PINNED_SLOTS = 8
+export const DEFAULT_SYNC_FILENAME = 'orca-quick-prompts.json'
 
 export const VALID_TONES = new Set(['neutral', 'accent', 'success', 'warning', 'danger'])
 export const MAX_CUSTOM_EMOJIS = 24
@@ -208,7 +209,7 @@ export function createDefaultState(lang = 'en') {
     updatedAt: now,
     ui: {
       viewMode: 'tile',
-      smartTop: true,
+      smartTop: false,
       hoverPreview: true,
       collapsedFolders: [],
       customEmojis: [],
@@ -432,7 +433,7 @@ export function normalizeState(raw, lang = 'en') {
     updatedAt: Number.isFinite(raw.updatedAt) ? raw.updatedAt : Date.now(),
     ui: {
       viewMode: uiRaw.viewMode === 'list' ? 'list' : 'tile',
-      smartTop: uiRaw.smartTop !== false,
+      smartTop: uiRaw.smartTop === true,
       hoverPreview: uiRaw.hoverPreview !== false,
       collapsedFolders: Array.isArray(uiRaw.collapsedFolders)
         ? uiRaw.collapsedFolders.filter((id) => typeof id === 'string')
@@ -445,36 +446,151 @@ export function normalizeState(raw, lang = 'en') {
   }
 }
 
+function expandTildePath(raw) {
+  if (raw === '~') return os.homedir()
+  if (raw.startsWith('~/') || raw.startsWith('~\\')) {
+    return path.join(os.homedir(), raw.slice(2))
+  }
+  return path.resolve(raw)
+}
+
 export function resolveSyncPath(rawPath) {
   if (typeof rawPath !== 'string') return null
-  const trimmed = rawPath.trim()
-  if (!trimmed) return null
-  if (trimmed === '~') return os.homedir()
-  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
-    return path.join(os.homedir(), trimmed.slice(2))
+  let cleaned = rawPath.trim()
+  if (!cleaned) return null
+  if (
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'"))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim()
+    if (!cleaned) return null
   }
-  return path.resolve(trimmed)
+  const hasTrailingSep = cleaned.endsWith('/') || cleaned.endsWith('\\')
+  let resolved = expandTildePath(cleaned)
+  if (process.platform !== 'win32' && /\\ /.test(cleaned) && !existsSync(resolved)) {
+    const unescaped = cleaned.replace(/\\([ ~'"()&;])/g, '$1')
+    const candidate = expandTildePath(unescaped)
+    if (existsSync(candidate) || existsSync(path.dirname(candidate))) {
+      resolved = candidate
+    }
+  }
+  if (hasTrailingSep) {
+    return path.join(resolved, DEFAULT_SYNC_FILENAME)
+  }
+  try {
+    if (statSync(resolved).isDirectory()) {
+      return path.join(resolved, DEFAULT_SYNC_FILENAME)
+    }
+  } catch {
+    // Path does not exist yet; treat as target file path
+  }
+  return resolved
+}
+
+export function syncContentSignature(state) {
+  if (!state || typeof state !== 'object') return ''
+  const norm = normalizeState(state)
+  return JSON.stringify({
+    ui: norm.ui,
+    folders: norm.folders,
+    snippets: norm.snippets.map(({ useCount: _u, lastUsedAt: _l, ...rest }) => rest)
+  })
+}
+
+export function mergeLocalUsage(incomingState, localState) {
+  if (!incomingState || !localState || !Array.isArray(localState.snippets)) return incomingState
+  const usageById = new Map(
+    localState.snippets.map((s) => [s.id, { useCount: s.useCount || 0, lastUsedAt: s.lastUsedAt || 0 }])
+  )
+  return {
+    ...incomingState,
+    snippets: incomingState.snippets.map((s) => {
+      const local = usageById.get(s.id)
+      if (!local) return s
+      return {
+        ...s,
+        useCount: Math.max(s.useCount || 0, local.useCount),
+        lastUsedAt: Math.max(s.lastUsedAt || 0, local.lastUsedAt)
+      }
+    })
+  }
+}
+
+export function inspectSyncFile(rawPath) {
+  const filePath = resolveSyncPath(rawPath)
+  if (!filePath) return { status: 'empty', filePath: null }
+  let stat
+  try {
+    stat = statSync(filePath)
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return { status: 'missing', filePath }
+    }
+    return { status: 'error', filePath, error: err?.message || String(err) }
+  }
+  let rawText
+  try {
+    rawText = readFileSync(filePath, 'utf8')
+  } catch (err) {
+    return { status: 'error', filePath, error: err?.message || String(err) }
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(rawText)
+  } catch (err) {
+    return { status: 'invalid', filePath, error: err?.message || String(err) }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { status: 'invalid', filePath, error: 'Sync JSON must be an object' }
+  }
+  const safeParsed = Number.isFinite(parsed.updatedAt) ? parsed : { ...parsed, updatedAt: 0 }
+  const normalized = normalizeState(safeParsed)
+  return {
+    status: 'ok',
+    state: normalized,
+    mtimeMs: stat.mtimeMs,
+    filePath,
+    contentSig: syncContentSignature(normalized)
+  }
 }
 
 export function readSyncFile(rawPath) {
-  const filePath = resolveSyncPath(rawPath)
-  if (!filePath) return null
-  try {
-    const stat = statSync(filePath)
-    const parsed = JSON.parse(readFileSync(filePath, 'utf8'))
-    const normalized = normalizeState(parsed)
-    return { state: normalized, mtimeMs: stat.mtimeMs, filePath }
-  } catch {
-    return null
+  const res = inspectSyncFile(rawPath)
+  if (res.status !== 'ok') return null
+  return {
+    state: res.state,
+    mtimeMs: res.mtimeMs,
+    filePath: res.filePath,
+    contentSig: res.contentSig
   }
 }
 
 export function writeSyncFile(rawPath, state) {
   const filePath = resolveSyncPath(rawPath)
   if (!filePath) return { synced: false, filePath: null }
-  mkdirSync(path.dirname(filePath), { recursive: true })
-  writeFileSync(filePath, JSON.stringify(state, null, 2) + '\n', 'utf8')
-  return { synced: true, filePath }
+  const dir = path.dirname(filePath)
+  mkdirSync(dir, { recursive: true })
+  const payload = JSON.stringify(state, null, 2) + '\n'
+  const tmpPath = path.join(dir, `.${path.basename(filePath)}.tmp-${process.pid}-${Date.now()}`)
+  try {
+    writeFileSync(tmpPath, payload, 'utf8')
+    renameSync(tmpPath, filePath)
+  } catch (err) {
+    try {
+      unlinkSync(tmpPath)
+    } catch {
+      // Ignore temp cleanup failure
+    }
+    throw err
+  }
+  return { synced: true, filePath, contentSig: syncContentSignature(state) }
+}
+
+export function detectIcloudSuggestedSyncPath() {
+  if (process.platform !== 'darwin') return null
+  const cloudDocs = path.join(os.homedir(), 'Library', 'Mobile Documents', 'com~apple~CloudDocs')
+  if (!existsSync(cloudDocs)) return null
+  return '~/Library/Mobile Documents/com~apple~CloudDocs/Orca/orca-quick-prompts.json'
 }
 
 export function resolvePinnedSlots(snippets, activeProjectName = null) {

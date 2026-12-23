@@ -1,13 +1,19 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, watch as fsWatch } from 'node:fs'
+import path from 'node:path'
 import {
   MAX_PINNED_SLOTS,
   STORAGE_KEY,
   createDefaultState,
+  detectIcloudSuggestedSyncPath,
+  detectUntouchedSampleLocale,
+  inspectSyncFile,
+  mergeLocalUsage,
   normalizeState,
-  readSyncFile,
   renderTemplate,
   reseedUntouchedState,
   resolvePinnedSlots,
+  resolveSyncPath,
+  syncContentSignature,
   toneToStatusBarTone,
   writeSyncFile
 } from './src/store.mjs'
@@ -105,6 +111,160 @@ export default async function activate(orca) {
   let effectiveShortcuts = loadEffectiveShortcuts()
   let lastShortcutsJson = JSON.stringify(effectiveShortcuts)
   let stopKeybindingsWatch = null
+  let syncFileWatcher = null
+  let syncWatchDebounceTimer = null
+  let watchedSyncFilePath = null
+  let lastSelfSyncSig = ''
+  let lastSelfSyncWriteAt = 0
+  let syncStatus = {
+    active: false,
+    watching: false,
+    filePath: null,
+    lastSyncedAt: 0,
+    error: null
+  }
+  const suggestedIcloudPath = detectIcloudSuggestedSyncPath()
+
+  function getSyncStatusSnapshot() {
+    return {
+      ...syncStatus,
+      active: Boolean(settings.syncFilePath),
+      suggestedIcloudPath
+    }
+  }
+
+  function stopSyncWatcher() {
+    if (syncWatchDebounceTimer) {
+      clearTimeout(syncWatchDebounceTimer)
+      syncWatchDebounceTimer = null
+    }
+    if (syncFileWatcher) {
+      try {
+        syncFileWatcher.close()
+      } catch {
+        // Ignore watcher close error
+      }
+      syncFileWatcher = null
+    }
+    watchedSyncFilePath = null
+    syncStatus.watching = false
+  }
+
+  function writeSyncFileTracked(rawPath, targetState) {
+    const res = writeSyncFile(rawPath, targetState)
+    if (res.synced) {
+      lastSelfSyncSig = res.contentSig || syncContentSignature(targetState)
+      lastSelfSyncWriteAt = Date.now()
+      syncStatus.filePath = res.filePath
+      syncStatus.lastSyncedAt = Date.now()
+      syncStatus.error = null
+    }
+    return res
+  }
+
+  async function pullExternalSyncFileIfNewer({ notifyPanel = true } = {}) {
+    if (!settings.syncFilePath) return false
+    const inspected = inspectSyncFile(settings.syncFilePath)
+    if (inspected.status === 'invalid' || inspected.status === 'error') {
+      syncStatus.filePath = inspected.filePath
+      syncStatus.error = inspected.error || 'Sync file read error'
+      if (notifyPanel) {
+        try {
+          orca.panels.post('sync.status', { syncStatus: getSyncStatusSnapshot() })
+        } catch {
+          // Panel closed
+        }
+      }
+      return false
+    }
+    if (inspected.status !== 'ok') return false
+    syncStatus.filePath = inspected.filePath
+    syncStatus.error = null
+    if (
+      inspected.contentSig === lastSelfSyncSig &&
+      Date.now() - lastSelfSyncWriteAt < 2000
+    ) {
+      return false
+    }
+    const localSig = syncContentSignature(state)
+    if (inspected.contentSig === localSig) {
+      return false
+    }
+    const isUntouched = detectUntouchedSampleLocale(state) !== null
+    if (!isUntouched && inspected.state.updatedAt < state.updatedAt) {
+      return false
+    }
+    const merged = mergeLocalUsage(inspected.state, state)
+    state = merged
+    syncStatus.lastSyncedAt = Date.now()
+    try {
+      await orca.host.call('storage.set', { key: STORAGE_KEY, value: state })
+    } catch (err) {
+      orca.log(`external sync storage.set failed: ${err?.message || err}`)
+    }
+    await syncStatusBar()
+    if (notifyPanel) {
+      try {
+        orca.panels.post('state.changed', {
+          state,
+          settings,
+          syncStatus: getSyncStatusSnapshot(),
+          syncedFromExternal: true
+        })
+      } catch {
+        // Panel closed
+      }
+    }
+    orca.log(`Auto-synced external changes from ${inspected.filePath}`)
+    return true
+  }
+
+  function ensureSyncWatcher() {
+    const resolved = resolveSyncPath(settings.syncFilePath)
+    if (!resolved) {
+      stopSyncWatcher()
+      syncStatus.active = false
+      syncStatus.filePath = null
+      syncStatus.error = null
+      return
+    }
+    syncStatus.active = true
+    syncStatus.filePath = resolved
+    if (watchedSyncFilePath === resolved && syncFileWatcher) {
+      syncStatus.watching = true
+      return
+    }
+    stopSyncWatcher()
+    const dir = path.dirname(resolved)
+    const base = path.basename(resolved)
+    if (!existsSync(dir)) {
+      syncStatus.watching = false
+      return
+    }
+    try {
+      syncFileWatcher = fsWatch(dir, { persistent: false }, (_eventType, filename) => {
+        if (typeof filename === 'string' && filename && filename !== base && !filename.includes(base)) {
+          return
+        }
+        if (syncWatchDebounceTimer) clearTimeout(syncWatchDebounceTimer)
+        syncWatchDebounceTimer = setTimeout(() => {
+          syncWatchDebounceTimer = null
+          void pullExternalSyncFileIfNewer({ notifyPanel: true }).catch((err) => {
+            orca.log(`sync watcher check failed: ${err?.message || err}`)
+          })
+        }, 350)
+      })
+      syncFileWatcher.on('error', (err) => {
+        orca.log(`sync watcher error: ${err?.message || err}`)
+        stopSyncWatcher()
+      })
+      watchedSyncFilePath = resolved
+      syncStatus.watching = true
+    } catch (err) {
+      orca.log(`sync watch setup failed: ${err?.message || err}`)
+      stopSyncWatcher()
+    }
+  }
 
   function refreshShortcuts(notify = false) {
     const next = loadEffectiveShortcuts({ pluginKey: cachedPluginKey || 'local.quick-prompts' })
@@ -138,6 +298,7 @@ export default async function activate(orca) {
       stopKeybindingsWatch()
       stopKeybindingsWatch = null
     }
+    stopSyncWatcher()
   }
 
   async function loadSettings() {
@@ -178,15 +339,25 @@ export default async function activate(orca) {
     let loadedFromSyncFile = false
 
     if (preferSyncFile && settings.syncFilePath) {
-      const fromFile = readSyncFile(settings.syncFilePath)
-      if (fromFile && fromFile.state.updatedAt > (stored ? stored.updatedAt : 0)) {
-        next = fromFile.state
-        loadedFromSyncFile = true
-        try {
-          await orca.host.call('storage.set', { key: STORAGE_KEY, value: next })
-        } catch {
-          // Ignore storage write error
+      const inspected = inspectSyncFile(settings.syncFilePath)
+      if (inspected.status === 'ok') {
+        syncStatus.filePath = inspected.filePath
+        syncStatus.error = null
+        const isUntouchedLocal = !stored || detectUntouchedSampleLocale(next) !== null
+        if (isUntouchedLocal || inspected.state.updatedAt > (stored ? stored.updatedAt : 0)) {
+          next = mergeLocalUsage(inspected.state, stored)
+          loadedFromSyncFile = true
+          syncStatus.lastSyncedAt = Date.now()
+          try {
+            await orca.host.call('storage.set', { key: STORAGE_KEY, value: next })
+          } catch {
+            // Ignore storage write error
+          }
         }
+      } else if (inspected.status === 'invalid' || inspected.status === 'error') {
+        syncStatus.filePath = inspected.filePath
+        syncStatus.error = inspected.error || 'Sync file read error'
+        orca.log(`syncFile read error (${inspected.status}): ${syncStatus.error}`)
       }
     }
 
@@ -209,22 +380,27 @@ export default async function activate(orca) {
     }
 
     if (preferSyncFile && settings.syncFilePath && !loadedFromSyncFile && (stored || hasConfirmedUiLocale)) {
-      const existingFile = readSyncFile(settings.syncFilePath)
-      if (!existingFile) {
+      const existingFile = inspectSyncFile(settings.syncFilePath)
+      if (existingFile.status === 'missing') {
         try {
-          writeSyncFile(settings.syncFilePath, next)
+          writeSyncFileTracked(settings.syncFilePath, next)
         } catch (err) {
-          orca.log(`initial syncFile write failed: ${err?.message || err}`)
+          syncStatus.error = err?.message || String(err)
+          orca.log(`initial syncFile write failed: ${syncStatus.error}`)
         }
       }
     }
 
     state = next
+    ensureSyncWatcher()
     await syncStatusBar()
     return state
   }
 
-  async function persistState(nextRaw, { touchTimestamp = true, skipStatusBar = false } = {}) {
+  async function persistState(
+    nextRaw,
+    { touchTimestamp = true, skipStatusBar = false, skipSyncFile = false } = {}
+  ) {
     const normalized = normalizeState(nextRaw)
     if (touchTimestamp) {
       normalized.updatedAt = Date.now()
@@ -232,11 +408,13 @@ export default async function activate(orca) {
     state = normalized
     await orca.host.call('storage.set', { key: STORAGE_KEY, value: state })
     let syncResult = { synced: false, filePath: null, error: null }
-    if (settings.syncFilePath) {
+    if (!skipSyncFile && settings.syncFilePath) {
       try {
-        syncResult = { ...writeSyncFile(settings.syncFilePath, state), error: null }
+        syncResult = { ...writeSyncFileTracked(settings.syncFilePath, state), error: null }
+        ensureSyncWatcher()
       } catch (err) {
         syncResult = { synced: false, filePath: settings.syncFilePath, error: err?.message || String(err) }
+        syncStatus.error = syncResult.error
         orca.log(`syncFile write failed: ${syncResult.error}`)
       }
     }
@@ -244,11 +422,16 @@ export default async function activate(orca) {
       await syncStatusBar()
     }
     try {
-      orca.panels.post('state.changed', { state, settings, syncResult })
+      orca.panels.post('state.changed', {
+        state,
+        settings,
+        syncResult,
+        syncStatus: getSyncStatusSnapshot()
+      })
     } catch {
       // No open panels
     }
-    return { state, settings, syncResult }
+    return { state, settings, syncResult, syncStatus: getSyncStatusSnapshot() }
   }
 
   function getPinnedSlots() {
@@ -1361,7 +1544,10 @@ export default async function activate(orca) {
     const nextSnippets = state.snippets.map((s, i) =>
       i === idx ? { ...s, useCount: (s.useCount || 0) + 1, lastUsedAt: Date.now() } : s
     )
-    void persistState({ ...state, snippets: nextSnippets }, { touchTimestamp: false, skipStatusBar: true }).catch((err) => {
+    void persistState(
+      { ...state, snippets: nextSnippets },
+      { touchTimestamp: false, skipStatusBar: true, skipSyncFile: true }
+    ).catch((err) => {
       orca.log(`recordUsage failed: ${err?.message || err}`)
     })
   }
@@ -1766,7 +1952,13 @@ export default async function activate(orca) {
     }
     refreshShortcuts(false)
     await loadState(true)
-    return { state, settings, pluginVersion: PLUGIN_VERSION, shortcuts: effectiveShortcuts }
+    return {
+      state,
+      settings,
+      pluginVersion: PLUGIN_VERSION,
+      shortcuts: effectiveShortcuts,
+      syncStatus: getSyncStatusSnapshot()
+    }
   })
 
   orca.panels.handle('locale.sync', async (input) => {
@@ -1927,38 +2119,174 @@ export default async function activate(orca) {
 
   orca.panels.handle('panel.visibility', async (input) => {
     panelVisible = Boolean(input?.visible)
+    if (panelVisible && settings.syncFilePath) {
+      void pullExternalSyncFileIfNewer({ notifyPanel: true }).catch(() => {})
+    }
     return { visible: panelVisible }
   })
 
   orca.panels.handle('settings.update', async (input) => {
     if (input && typeof input.key === 'string') {
-      await orca.host.call('settings.set', { key: input.key, value: input.value })
-      await loadSettings()
-      if (input.key === 'syncFilePath' && settings.syncFilePath) {
-        const fromFile = readSyncFile(settings.syncFilePath)
-        if (fromFile && fromFile.state.updatedAt > state.updatedAt) {
-          await persistState(fromFile.state, { touchTimestamp: false })
-        } else {
-          writeSyncFile(settings.syncFilePath, state)
+      if (input.key === 'syncFilePath') {
+        const rawPath = typeof input.value === 'string' ? input.value.trim() : ''
+        const strategy = input.syncStrategy === 'pull' || input.syncStrategy === 'push' ? input.syncStrategy : null
+
+        if (!rawPath) {
+          await orca.host.call('settings.set', { key: 'syncFilePath', value: '' })
+          await loadSettings()
+          stopSyncWatcher()
+          syncStatus.active = false
+          syncStatus.filePath = null
+          syncStatus.error = null
+          await syncStatusBar()
+          return {
+            ok: true,
+            settings,
+            state,
+            syncAction: 'disabled',
+            syncStatus: getSyncStatusSnapshot()
+          }
+        }
+
+        const inspected = inspectSyncFile(rawPath)
+        if (inspected.status === 'invalid' || inspected.status === 'error') {
+          return {
+            ok: false,
+            error: inspected.error || 'Sync file read error',
+            filePath: inspected.filePath,
+            settings,
+            state,
+            syncStatus: getSyncStatusSnapshot()
+          }
+        }
+
+        if (inspected.status === 'ok') {
+          const isIdentical = inspected.contentSig === syncContentSignature(state)
+          const isUntouched = detectUntouchedSampleLocale(state) !== null
+          if (!isIdentical && !isUntouched && !strategy) {
+            return {
+              ok: true,
+              needsResolution: true,
+              conflict: {
+                rawPath,
+                filePath: inspected.filePath,
+                fileCount: inspected.state.snippets.length,
+                fileUpdatedAt: inspected.state.updatedAt,
+                localCount: state.snippets.length,
+                localUpdatedAt: state.updatedAt
+              },
+              settings,
+              state,
+              syncStatus: getSyncStatusSnapshot()
+            }
+          }
+          await orca.host.call('settings.set', { key: 'syncFilePath', value: rawPath })
+          await loadSettings()
+          let syncAction = 'connected'
+          if (isIdentical) {
+            syncStatus.filePath = inspected.filePath
+            syncStatus.lastSyncedAt = Date.now()
+            syncStatus.error = null
+          } else if (isUntouched || strategy === 'pull') {
+            await persistState(mergeLocalUsage(inspected.state, state), {
+              touchTimestamp: false,
+              skipSyncFile: true
+            })
+            syncStatus.filePath = inspected.filePath
+            syncStatus.lastSyncedAt = Date.now()
+            syncStatus.error = null
+            syncAction = 'pulled'
+          } else {
+            writeSyncFileTracked(settings.syncFilePath, state)
+            syncAction = 'pushed'
+          }
+          ensureSyncWatcher()
+          await syncStatusBar()
+          return {
+            ok: true,
+            settings,
+            state,
+            syncAction,
+            filePath: inspected.filePath,
+            syncStatus: getSyncStatusSnapshot()
+          }
+        }
+
+        await orca.host.call('settings.set', { key: 'syncFilePath', value: rawPath })
+        await loadSettings()
+        const written = writeSyncFileTracked(settings.syncFilePath, state)
+        ensureSyncWatcher()
+        await syncStatusBar()
+        return {
+          ok: true,
+          settings,
+          state,
+          syncAction: 'created',
+          filePath: written.filePath,
+          syncStatus: getSyncStatusSnapshot()
         }
       }
+
+      await orca.host.call('settings.set', { key: input.key, value: input.value })
+      await loadSettings()
       await syncStatusBar()
     }
-    return { settings, state }
+    return { ok: true, settings, state, syncStatus: getSyncStatusSnapshot() }
   })
 
   orca.panels.handle('sync.now', async () => {
     await loadSettings()
     if (!settings.syncFilePath) {
-      return { ok: false, message: tr('syncPathNotConfigured') }
+      return { ok: false, message: tr('syncPathNotConfigured'), syncStatus: getSyncStatusSnapshot() }
     }
-    const fromFile = readSyncFile(settings.syncFilePath)
-    if (fromFile && fromFile.state.updatedAt > state.updatedAt) {
-      await persistState(fromFile.state, { touchTimestamp: false })
-      return { ok: true, direction: 'pulled', message: tr('syncLoadedFrom', { path: fromFile.filePath }) }
+    const inspected = inspectSyncFile(settings.syncFilePath)
+    if (inspected.status === 'invalid' || inspected.status === 'error') {
+      syncStatus.filePath = inspected.filePath
+      syncStatus.error = inspected.error || 'Sync file read error'
+      return {
+        ok: false,
+        message: tr('syncInvalidFile', { msg: syncStatus.error }),
+        syncStatus: getSyncStatusSnapshot()
+      }
     }
-    const res = writeSyncFile(settings.syncFilePath, state)
-    return { ok: true, direction: 'pushed', message: tr('syncSavedTo', { path: res.filePath }) }
+    if (inspected.status === 'ok') {
+      syncStatus.filePath = inspected.filePath
+      syncStatus.error = null
+      if (inspected.contentSig === syncContentSignature(state)) {
+        syncStatus.lastSyncedAt = Date.now()
+        ensureSyncWatcher()
+        return {
+          ok: true,
+          direction: 'unchanged',
+          message: tr('syncAlreadyUpToDate'),
+          syncStatus: getSyncStatusSnapshot()
+        }
+      }
+      const isUntouched = detectUntouchedSampleLocale(state) !== null
+      if (isUntouched || inspected.state.updatedAt > state.updatedAt) {
+        await persistState(mergeLocalUsage(inspected.state, state), {
+          touchTimestamp: false,
+          skipSyncFile: true
+        })
+        syncStatus.lastSyncedAt = Date.now()
+        ensureSyncWatcher()
+        return {
+          ok: true,
+          direction: 'pulled',
+          message: tr('syncLoadedFrom', { path: inspected.filePath }),
+          state,
+          syncStatus: getSyncStatusSnapshot()
+        }
+      }
+    }
+    const res = writeSyncFileTracked(settings.syncFilePath, state)
+    ensureSyncWatcher()
+    return {
+      ok: true,
+      direction: 'pushed',
+      message: tr('syncSavedTo', { path: res.filePath }),
+      syncStatus: getSyncStatusSnapshot()
+    }
   })
 
   orca.panels.handle('import.json', async (input) => {

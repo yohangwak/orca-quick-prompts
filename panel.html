@@ -246,14 +246,28 @@
           </section>
 
           <section class="settings-sec">
-            <h3 data-i18n="secSync">Multi-Machine Sync &amp; Backup</h3>
-            <label class="field">
-              <span data-i18n="syncPathLabel">Sync JSON file path (optional, ~ or absolute path)</span>
+            <div class="sec-head-row">
+              <h3 data-i18n="secSync">Multi-Machine Sync &amp; Backup</h3>
+              <span id="syncStatusBadge" class="sync-status-pill"></span>
+            </div>
+            <div class="field">
+              <div class="sync-label-row">
+                <label for="syncPathInput" data-i18n="syncPathLabel">Sync JSON file path (optional, ~ or absolute path)</label>
+                <button id="fillIcloudPathBtn" class="inline-link-btn hidden" type="button" data-i18n="syncIcloudBtn">Use iCloud path</button>
+              </div>
               <div class="inline-add">
                 <input id="syncPathInput" type="text" placeholder="~/.config/orca-quick-prompts/snippets.json" />
                 <button id="saveSyncPathBtn" class="secondary-btn" type="button" data-i18n="applyBtn">Apply</button>
               </div>
-            </label>
+            </div>
+            <div id="syncConflictBox" class="sync-conflict-box hidden">
+              <p id="syncConflictText" class="sync-conflict-text"></p>
+              <div class="btn-row">
+                <button id="syncConflictPullBtn" class="primary-btn" type="button" data-i18n="syncUseFileBtn">Load existing file (Recommended)</button>
+                <button id="syncConflictPushBtn" class="secondary-btn" type="button" data-i18n="syncUseLocalBtn">Overwrite with local</button>
+                <button id="syncConflictCancelBtn" class="secondary-btn" type="button" data-i18n="cancelBtn">Cancel</button>
+              </div>
+            </div>
             <div class="btn-row">
               <button id="syncNowBtn" class="secondary-btn" type="button" data-i18n="syncNowBtn">Sync now</button>
               <button id="exportJsonBtn" class="secondary-btn" type="button" data-i18n="exportJsonBtn">Export JSON</button>
