@@ -124,6 +124,10 @@
           <span data-i18n="fieldFolder">Folder</span>
           <input type="hidden" id="fFolder" />
           <div id="folderChips" class="opt-chips" role="group" aria-label="Folder"></div>
+          <div id="inlineFolderBar" class="custom-add-bar hidden">
+            <input id="inlineFolderInput" type="text" maxlength="40" data-i18n-placeholder="newFolderPh" placeholder="New folder name" />
+            <button id="addInlineFolderBtn" class="secondary-btn compact-btn" type="button" data-i18n="addCompactBtn">Add</button>
+          </div>
         </div>
 
         <div class="field">
@@ -251,10 +255,7 @@
               <span id="syncStatusBadge" class="sync-status-pill"></span>
             </div>
             <div class="field">
-              <div class="sync-label-row">
-                <label for="syncPathInput" data-i18n="syncPathLabel">Sync JSON file path (optional, ~ or absolute path)</label>
-                <button id="fillIcloudPathBtn" class="inline-link-btn hidden" type="button" data-i18n="syncIcloudBtn">Use iCloud path</button>
-              </div>
+              <label for="syncPathInput" data-i18n="syncPathLabel">Sync JSON file path (optional, ~ or absolute path)</label>
               <div class="inline-add">
                 <input id="syncPathInput" type="text" placeholder="~/.config/orca-quick-prompts/snippets.json" />
                 <button id="saveSyncPathBtn" class="secondary-btn" type="button" data-i18n="applyBtn">Apply</button>

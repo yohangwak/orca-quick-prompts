@@ -4,7 +4,6 @@ import {
   MAX_PINNED_SLOTS,
   STORAGE_KEY,
   createDefaultState,
-  detectIcloudSuggestedSyncPath,
   detectUntouchedSampleLocale,
   inspectSyncFile,
   mergeLocalUsage,
@@ -123,13 +122,10 @@ export default async function activate(orca) {
     lastSyncedAt: 0,
     error: null
   }
-  const suggestedIcloudPath = detectIcloudSuggestedSyncPath()
-
   function getSyncStatusSnapshot() {
     return {
       ...syncStatus,
-      active: Boolean(settings.syncFilePath),
-      suggestedIcloudPath
+      active: Boolean(settings.syncFilePath)
     }
   }
 

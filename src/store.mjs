@@ -586,13 +586,6 @@ export function writeSyncFile(rawPath, state) {
   return { synced: true, filePath, contentSig: syncContentSignature(state) }
 }
 
-export function detectIcloudSuggestedSyncPath() {
-  if (process.platform !== 'darwin') return null
-  const cloudDocs = path.join(os.homedir(), 'Library', 'Mobile Documents', 'com~apple~CloudDocs')
-  if (!existsSync(cloudDocs)) return null
-  return '~/Library/Mobile Documents/com~apple~CloudDocs/Orca/orca-quick-prompts.json'
-}
-
 export function resolvePinnedSlots(snippets, activeProjectName = null) {
   const slots = Array(MAX_PINNED_SLOTS).fill(null)
   if (!Array.isArray(snippets)) return slots

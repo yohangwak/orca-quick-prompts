@@ -152,6 +152,9 @@
     fText: document.getElementById('fText'),
     fFolder: document.getElementById('fFolder'),
     folderChips: document.getElementById('folderChips'),
+    inlineFolderBar: document.getElementById('inlineFolderBar'),
+    inlineFolderInput: document.getElementById('inlineFolderInput'),
+    addInlineFolderBtn: document.getElementById('addInlineFolderBtn'),
     fScope: document.getElementById('fScope'),
     scopeChips: document.getElementById('scopeChips'),
     fMode: document.getElementById('fMode'),
@@ -191,7 +194,6 @@
     syncPathInput: document.getElementById('syncPathInput'),
     saveSyncPathBtn: document.getElementById('saveSyncPathBtn'),
     syncStatusBadge: document.getElementById('syncStatusBadge'),
-    fillIcloudPathBtn: document.getElementById('fillIcloudPathBtn'),
     syncConflictBox: document.getElementById('syncConflictBox'),
     syncConflictText: document.getElementById('syncConflictText'),
     syncConflictPullBtn: document.getElementById('syncConflictPullBtn'),
@@ -208,7 +210,7 @@
     githubRepoBtn: document.getElementById('githubRepoBtn')
   }
 
-  let syncStatus = { active: false, watching: false, filePath: null, lastSyncedAt: 0, error: null, suggestedIcloudPath: null }
+  let syncStatus = { active: false, watching: false, filePath: null, lastSyncedAt: 0, error: null }
   let pendingSyncConflict = null
 
   function renderSyncUi() {
@@ -230,10 +232,6 @@
         els.syncStatusBadge.title = syncStatus?.filePath || settings.syncFilePath || ''
         els.syncStatusBadge.classList.add('is-live')
       }
-    }
-    if (els.fillIcloudPathBtn) {
-      const showIcloud = Boolean(syncStatus?.suggestedIcloudPath && !settings.syncFilePath)
-      els.fillIcloudPathBtn.classList.toggle('hidden', !showIcloud)
     }
     if (els.syncConflictBox) {
       if (pendingSyncConflict) {
@@ -399,9 +397,9 @@
     const activePrUrl = 'https://github.com/stablyai/orca/pull/64859'
     const tabsPrUrl = 'https://github.com/stablyai/orca/pull/64861'
     const autoTabLinkHtml =
-      `<button type="button" class="inline-link-btn" data-external-url="${issueUrl}">Issue #55425</button>` +
-      ` · <button type="button" class="inline-link-btn" data-external-url="${activePrUrl}">PR #64859</button>` +
-      ` · <button type="button" class="inline-link-btn" data-external-url="${tabsPrUrl}">PR #64861</button>`
+      `<button type="button" class="inline-link-btn" data-external-url="${activePrUrl}">PR #64859</button>` +
+      ` · <button type="button" class="inline-link-btn" data-external-url="${tabsPrUrl}">PR #64861</button>` +
+      ` · <button type="button" class="inline-link-btn" data-external-url="${issueUrl}">Issue #55425</button>`
     const composerIssueUrl = 'https://github.com/stablyai/orca/issues/57378'
     const composerLinkHtml = `<button type="button" class="inline-link-btn" data-external-url="${composerIssueUrl}">Issue #57378</button>`
     const targetNoteHtml = hostSupportsActiveAgent
@@ -410,11 +408,11 @@
 
     els.shortcutsHelpText.innerHTML =
       `<div class="shortcut-table">${toggleRowHtml}${pinsRowHtml}${targetDirectRowHtml}${targetCycleRowHtml}${insertRowHtml}</div>` +
-      `<div class="info-note roadmap-list">` +
+      `<p class="help-text">${tr('helpCustomizeLine', { mod: escapeHtml(modSettings) })}</p>` +
+      `<div class="info-note roadmap-banner roadmap-list">` +
       targetNoteHtml +
       `<p>${tr('helpInsertAutoNote', { link: composerLinkHtml })}</p>` +
-      `</div>` +
-      `<p class="help-text">${tr('helpCustomizeLine', { mod: escapeHtml(modSettings) })}</p>`
+      `</div>`
     syncSettingsModalHeight()
   }
 
@@ -2058,6 +2056,7 @@
         ? selectedId
         : state.folders[0]?.id || ''
     els.fFolder.value = validId
+    const isAddOpen = !els.inlineFolderBar?.classList.contains('hidden')
     els.folderChips.innerHTML = ''
     for (const f of state.folders) {
       const btn = document.createElement('button')
@@ -2070,6 +2069,44 @@
       })
       els.folderChips.appendChild(btn)
     }
+    const addBtn = document.createElement('button')
+    addBtn.type = 'button'
+    addBtn.className = `opt-chip add-chip${isAddOpen ? ' active' : ''}`
+    addBtn.textContent = '+'
+    addBtn.title = tr('addFolderBtn')
+    addBtn.setAttribute('aria-label', tr('addFolderBtn'))
+    addBtn.addEventListener('click', () => {
+      const willOpen = els.inlineFolderBar?.classList.contains('hidden')
+      els.inlineFolderBar?.classList.toggle('hidden', !willOpen)
+      renderFolderChips(els.fFolder.value)
+      if (willOpen && els.inlineFolderInput) {
+        els.inlineFolderInput.value = ''
+        els.inlineFolderInput.focus()
+      }
+    })
+    els.folderChips.appendChild(addBtn)
+  }
+
+  async function handleAddInlineFolder() {
+    if (!els.inlineFolderInput) return
+    const name = els.inlineFolderInput.value.trim().slice(0, 40)
+    if (!name) {
+      els.inlineFolderInput.focus()
+      return
+    }
+    const existing = state.folders.find((f) => f.name.trim().toLowerCase() === name.toLowerCase())
+    if (existing) {
+      els.inlineFolderInput.value = ''
+      els.inlineFolderBar?.classList.add('hidden')
+      renderFolderChips(existing.id)
+      return
+    }
+    const created = { id: `f-${Date.now().toString(36)}`, name }
+    const nextFolders = [...state.folders, created]
+    els.inlineFolderInput.value = ''
+    els.inlineFolderBar?.classList.add('hidden')
+    await saveState({ ...state, folders: nextFolders })
+    renderFolderChips(created.id)
   }
 
   function renderScopeChips(allowProjectWithoutActive = false) {
@@ -2513,6 +2550,7 @@
     els.customColorBar?.classList.add('hidden')
     renderToneSwatches()
     els.fText.value = isEdit ? snippet.text : ''
+    els.inlineFolderBar?.classList.add('hidden')
     renderFolderChips(isEdit ? snippet.folderId : defaultFolderId || state.folders[0]?.id)
     els.fScope.value = isEdit ? snippet.scope : 'global'
     renderScopeChips(Boolean(isEdit && snippet.scope === 'project'))
@@ -2700,12 +2738,7 @@
         renderFolderManager()
       })
 
-      const count = state.snippets.filter((s) => s.folderId === folder.id).length
-      const countBadge = document.createElement('span')
-      countBadge.className = 'folder-mgr-count'
-      countBadge.textContent = String(count)
-
-      row.append(handle, input, countBadge, orderBtns, delBtn)
+      row.append(handle, input, orderBtns, delBtn)
       els.folderManagerList.appendChild(row)
     })
     syncSettingsModalHeight()
@@ -2868,6 +2901,20 @@
     }
   })
   els.addCustomEmojiBtn?.addEventListener('click', () => void handleAddCustomEmoji())
+
+  els.inlineFolderInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault()
+      e.stopPropagation()
+      void handleAddInlineFolder()
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      els.inlineFolderBar?.classList.add('hidden')
+      renderFolderChips(els.fFolder.value)
+    }
+  })
+  els.addInlineFolderBtn?.addEventListener('click', () => void handleAddInlineFolder())
 
   els.customColorPicker?.addEventListener('input', () => {
     els.customColorInput.value = els.customColorPicker.value.toUpperCase()
@@ -3156,13 +3203,6 @@
 
   els.saveSyncPathBtn.addEventListener('click', () => {
     void applySyncPath(els.syncPathInput.value.trim())
-  })
-
-  els.fillIcloudPathBtn?.addEventListener('click', () => {
-    if (!syncStatus?.suggestedIcloudPath) return
-    els.syncPathInput.value = syncStatus.suggestedIcloudPath
-    els.syncPathInput.focus()
-    els.syncPathInput.setSelectionRange(els.syncPathInput.value.length, els.syncPathInput.value.length)
   })
 
   els.syncConflictPullBtn?.addEventListener('click', () => {
