@@ -94,6 +94,9 @@
   const confirmingMap = new Map()
   const snippetDeleteConfirmMap = new Map()
   const folderDeleteConfirmMap = new Map()
+  const sendingSnippetIds = new Set()
+  const sendingToastTimers = new Map()
+  let activeSendingToastSnippetId = ''
   let toastTimer = null
   let pickAlertTimer = null
   let cardTooltipTimer = null
@@ -521,12 +524,55 @@
     return window.orca.plugin.request(name, clean)
   }
 
-  function showToast(msg, isError) {
+  function showToast(msg, isError, durationMs = 2200) {
+    activeSendingToastSnippetId = ''
     els.toast.textContent = msg
     els.toast.classList.toggle('error', Boolean(isError))
     els.toast.classList.add('show')
     clearTimeout(toastTimer)
-    toastTimer = setTimeout(() => els.toast.classList.remove('show'), 2200)
+    if (durationMs > 0) {
+      toastTimer = setTimeout(() => els.toast.classList.remove('show'), durationMs)
+    }
+  }
+
+  function showSendingToast(snippetId, msg) {
+    activeSendingToastSnippetId = snippetId
+    els.toast.textContent = msg
+    els.toast.classList.remove('error')
+    els.toast.classList.add('show')
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => {
+      if (activeSendingToastSnippetId === snippetId) {
+        activeSendingToastSnippetId = ''
+        els.toast.classList.remove('show')
+      }
+    }, 30000)
+  }
+
+  function clearSendingToastIfActive(snippetId) {
+    if (!activeSendingToastSnippetId) return
+    if (snippetId && activeSendingToastSnippetId !== snippetId) return
+    activeSendingToastSnippetId = ''
+    clearTimeout(toastTimer)
+    els.toast.classList.remove('show')
+  }
+
+  function syncSendingCardClasses(snippetId, isSending, { flashSuccess = false } = {}) {
+    if (!snippetId) return
+    const nodes = document.querySelectorAll('[data-snippet-id]')
+    for (const node of nodes) {
+      if (node.dataset.snippetId !== snippetId) continue
+      node.classList.toggle('sending', isSending)
+      if (!isSending) {
+        for (const btn of node.querySelectorAll('.act-chip.sending')) {
+          btn.classList.remove('sending')
+        }
+        if (flashSuccess) {
+          node.classList.add('sent-flash')
+          setTimeout(() => node.classList.remove('sent-flash'), 360)
+        }
+      }
+    }
   }
 
   function positionCardTooltip(anchorEl) {
@@ -1182,17 +1228,19 @@
       if (res?.action === 'needs-target-selection') {
         pulseTargetPickAlert()
       }
-      if (res?.ok && triggerEl) {
+      if (res?.ok && !res.duplicateSkipped && triggerEl) {
         triggerEl.classList.add('sent-flash')
         setTimeout(() => triggerEl.classList.remove('sent-flash'), 360)
       }
-      if (!res?.ok || res.action === 'copied' || res.action === 'copied-for-chat') {
+      if (!res?.ok || res.action === 'copied' || res.action === 'copied-for-chat' || res.action === 'already-sending') {
         showToast(res?.message || tr('execFailed'), !res?.ok)
       }
     } catch (err) {
       showToast(tr('failedPrefix', { msg: err?.message || err }), true)
     } finally {
-      if (triggerEl) triggerEl.classList.remove('sending')
+      if (triggerEl && !sendingSnippetIds.has(snippet.id)) {
+        triggerEl.classList.remove('sending')
+      }
     }
   }
 
@@ -1521,8 +1569,10 @@
   function createTileCard(snippet, dragOpts = {}) {
     const isConfirming = confirmingMap.has(snippet.id)
     const isConfirmingDel = snippetDeleteConfirmMap.has(snippet.id)
+    const isSending = sendingSnippetIds.has(snippet.id)
     const card = document.createElement('div')
-    card.className = `tile-card${isConfirming ? ' confirming' : ''}${isConfirmingDel ? ' confirming-delete' : ''}`
+    card.dataset.snippetId = snippet.id
+    card.className = `tile-card${isConfirming ? ' confirming' : ''}${isConfirmingDel ? ' confirming-delete' : ''}${isSending ? ' sending' : ''}`
     applyToneToCard(card, snippet.tone)
     card.tabIndex = 0
     const baseMode = snippet.mode === 'insert' || snippet.mode === 'copy' ? snippet.mode : 'send'
@@ -1648,8 +1698,10 @@
   function createListCard(snippet, dragOpts = {}) {
     const isConfirming = confirmingMap.has(snippet.id)
     const isConfirmingDel = snippetDeleteConfirmMap.has(snippet.id)
+    const isSending = sendingSnippetIds.has(snippet.id)
     const card = document.createElement('div')
-    card.className = `list-card${isConfirming ? ' confirming' : ''}${isConfirmingDel ? ' confirming-delete' : ''}`
+    card.dataset.snippetId = snippet.id
+    card.className = `list-card${isConfirming ? ' confirming' : ''}${isConfirmingDel ? ' confirming-delete' : ''}${isSending ? ' sending' : ''}`
     applyToneToCard(card, snippet.tone)
 
     const top = document.createElement('div')
@@ -3642,6 +3694,32 @@
         render()
       }
     })
+    window.orca.plugin.on('action.sending', (payload) => {
+      const id = payload?.snippetId
+      if (!id) return
+      const label = payload?.label || ''
+      const expectedMsg = tr('sendingToast', { label })
+      const prevTimer = sendingToastTimers.get(id)
+      if (prevTimer) {
+        clearTimeout(prevTimer)
+        sendingToastTimers.delete(id)
+      }
+      if (payload.sending) {
+        sendingSnippetIds.add(id)
+        syncSendingCardClasses(id, true)
+        const timer = setTimeout(() => {
+          sendingToastTimers.delete(id)
+          if (sendingSnippetIds.has(id)) {
+            showSendingToast(id, expectedMsg)
+          }
+        }, 350)
+        sendingToastTimers.set(id, timer)
+      } else {
+        sendingSnippetIds.delete(id)
+        syncSendingCardClasses(id, false, { flashSuccess: Boolean(payload.ok) })
+        clearSendingToastIfActive(id)
+      }
+    })
     window.orca.plugin.on('action.feedback', (payload) => {
       if (payload?.action === 'needs-target-selection') {
         pulseTargetPickAlert()
@@ -3651,7 +3729,8 @@
         !payload.ok ||
         payload.action === 'copied' ||
         payload.action === 'copied-for-chat' ||
-        payload.action === 'target-selected'
+        payload.action === 'target-selected' ||
+        payload.action === 'already-sending'
       ) {
         showToast(payload.message, !payload.ok)
       }

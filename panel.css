@@ -704,12 +704,14 @@ body {
   transform: scale(0.985);
 }
 
-.tile-card.sending {
+.tile-card.sending,
+.list-card.sending {
   opacity: 0.78;
   border-color: var(--info-border-strong);
 }
 
-.tile-card.sent-flash {
+.tile-card.sent-flash,
+.list-card.sent-flash {
   border-color: var(--success-border);
   box-shadow: 0 0 0 1px var(--success-ring);
 }
