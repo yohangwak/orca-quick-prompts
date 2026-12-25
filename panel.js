@@ -1220,10 +1220,17 @@
       els.composeToggleBtn.title = composeOn ? tr('composeOnTitle') : tr('composeOffTitle')
     }
 
-    els.steerToggleBtn.classList.toggle('active', Boolean(settings.steerRunningChat))
-    els.steerToggleBtn.title = settings.steerRunningChat
-      ? tr('steerOnTitle')
-      : tr('steerOffTitle')
+    const hasChatTarget = targets.some((t) => t.kind === 'chat')
+    const steerApplies = hasChatTarget && effective?.kind !== 'terminal'
+    els.steerToggleBtn.disabled = !steerApplies
+    els.steerToggleBtn.setAttribute('aria-disabled', String(!steerApplies))
+    els.steerToggleBtn.classList.toggle('is-na', !steerApplies)
+    els.steerToggleBtn.classList.toggle('active', steerApplies && Boolean(settings.steerRunningChat))
+    els.steerToggleBtn.title = !steerApplies
+      ? tr('steerChatOnlyTitle')
+      : settings.steerRunningChat
+        ? tr('steerOnTitle')
+        : tr('steerOffTitle')
   }
 
   function renderToolbarState() {
@@ -1296,7 +1303,13 @@
         triggerEl.classList.add('sent-flash')
         setTimeout(() => triggerEl.classList.remove('sent-flash'), 360)
       }
-      if (!res?.ok || res.action === 'copied' || res.action === 'copied-for-chat' || res.action === 'already-sending') {
+      if (
+        !res?.ok ||
+        res.action === 'copied' ||
+        res.action === 'copied-for-chat' ||
+        res.action === 'copied-for-shell-multiline' ||
+        res.action === 'already-sending'
+      ) {
         showToast(res?.message || tr('execFailed'), !res?.ok)
       }
     } catch (err) {
@@ -3902,6 +3915,7 @@
         !payload.ok ||
         payload.action === 'copied' ||
         payload.action === 'copied-for-chat' ||
+        payload.action === 'copied-for-shell-multiline' ||
         payload.action === 'target-selected' ||
         payload.action === 'already-sending'
       ) {

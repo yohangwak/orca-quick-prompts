@@ -504,6 +504,16 @@ body {
   padding: 4px 6px;
 }
 
+.steer-btn.is-na {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.steer-btn.is-na:hover {
+  background: transparent;
+  border-color: var(--border);
+}
+
 .compose-btn.active {
   background: var(--pin-bg);
   border-color: var(--pin-border);

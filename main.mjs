@@ -100,6 +100,7 @@ export default async function activate(orca) {
   const lastStatusBarSlotJson = new Map()
   let cachedWorkspaceList = null // { workspaces, fetchedAt }
   let cachedLocalAgentsSnapshot = null // { agents, fetchedAt }
+  let cachedLocalTerminalsSnapshot = null // { byHandle: Map, fetchedAt }
   let lastPostedTargetsJson = ''
   let lastLeadingAgentRefreshAt = 0
   let inFlightListTargets = null // { wsKey, promise }
@@ -1132,6 +1133,38 @@ export default async function activate(orca) {
     }
   }
 
+  function recordLocalTerminalsSnapshot(rawTerminals) {
+    const list = Array.isArray(rawTerminals) ? rawTerminals : []
+    const byHandle = new Map()
+    for (const rt of list) {
+      if (rt?.handle) byHandle.set(rt.handle, rt)
+    }
+    cachedLocalTerminalsSnapshot = { byHandle, fetchedAt: Date.now() }
+    return byHandle
+  }
+
+  function disambiguateSplitTerminalTitles(targets) {
+    if (!Array.isArray(targets) || targets.length < 2) return
+    const groups = new Map()
+    for (const t of targets) {
+      if (t.kind !== 'terminal' || !t.tabId) continue
+      const baseTitle = t.rawTitle ?? t.title ?? ''
+      const groupKey = `${t.tabId}\u0000${baseTitle}`
+      const list = groups.get(groupKey) || []
+      list.push(t)
+      groups.set(groupKey, list)
+    }
+    for (const group of groups.values()) {
+      if (group.length < 2) continue
+      const stableGroup = [...group].sort((a, b) => a.key.localeCompare(b.key))
+      stableGroup.forEach((t, idx) => {
+        const baseTitle = t.rawTitle ?? t.title ?? 'Terminal'
+        t.rawTitle = baseTitle
+        t.title = `${baseTitle} (${idx + 1})`
+      })
+    }
+  }
+
   function findTabBarIndex(target, ctxTabs, claimedIndices) {
     if (!Array.isArray(ctxTabs) || ctxTabs.length === 0) return -1
     if (target.kind === 'chat') {
@@ -1145,10 +1178,11 @@ export default async function activate(orca) {
         (tab, i) => !claimedIndices.has(i) && tab?.kind === 'terminal' && tab.terminalId && tab.terminalId === target.id
       )
       if (byId !== -1) return byId
-      if (target.sendVia === 'terminal-cli' && target.title) {
+      const matchTitle = target.rawTitle || target.title
+      if (target.sendVia === 'terminal-cli' && matchTitle) {
         const titleMatches = []
         ctxTabs.forEach((tab, i) => {
-          if (!claimedIndices.has(i) && tab?.kind === 'terminal' && tab.terminalId === null && tab.title === target.title) {
+          if (!claimedIndices.has(i) && tab?.kind === 'terminal' && tab.terminalId === null && tab.title === matchTitle) {
             titleMatches.push(i)
           }
         })
@@ -1194,13 +1228,25 @@ export default async function activate(orca) {
     if (Array.isArray(ctxTabs) && ctxTabs.length > 0 && targets.length > 1) {
       const claimed = new Set()
       const tabIndexByKey = new Map()
+      const tabIndexByTabId = new Map()
       let matchedAny = false
       for (const t of targets) {
         const idx = findTabBarIndex(t, ctxTabs, claimed)
         if (idx !== -1) {
           claimed.add(idx)
           tabIndexByKey.set(t.key, idx)
+          if (t.tabId && !tabIndexByTabId.has(t.tabId)) {
+            tabIndexByTabId.set(t.tabId, idx)
+          }
           matchedAny = true
+        }
+      }
+      // Keep sibling split panes grouped at their parent tab's bar position.
+      if (tabIndexByTabId.size > 0) {
+        for (const t of targets) {
+          if (!tabIndexByKey.has(t.key) && t.tabId && tabIndexByTabId.has(t.tabId)) {
+            tabIndexByKey.set(t.key, tabIndexByTabId.get(t.tabId))
+          }
         }
       }
       if (matchedAny) {
@@ -1236,6 +1282,7 @@ export default async function activate(orca) {
 
     const targets = []
     const terminalMetaById = new Map()
+    const terminalMetaByPaneKey = new Map()
     if (snap) {
       const matched = (snap.agents || []).filter((a) => agentMatchesWorkspace(a, ctx, meta))
       matched.forEach((a, order) => {
@@ -1252,8 +1299,9 @@ export default async function activate(orca) {
             order,
             envId
           })
-        } else if (a.terminalId) {
-          terminalMetaById.set(a.terminalId, { ...a, order })
+        } else {
+          if (a.terminalId) terminalMetaById.set(a.terminalId, { ...a, order })
+          if (a.paneKey) terminalMetaByPaneKey.set(a.paneKey, { ...a, order })
         }
       })
     } else if (cachedEntry) {
@@ -1262,17 +1310,31 @@ export default async function activate(orca) {
       }
     }
 
+    const localTermByHandle = !envId ? cachedLocalTerminalsSnapshot?.byHandle || null : null
     for (const [idx, t] of (ctx.terminals || []).entries()) {
-      const info = terminalMetaById.get(t.id)
+      const rt = localTermByHandle?.get(t.id) || null
+      if (rt && (rt.writable === false || rt.connected === false)) continue
+      const paneKey = rt?.tabId && rt?.leafId ? `${rt.tabId}:${rt.leafId}` : null
+      const info =
+        terminalMetaById.get(t.id) || (paneKey ? terminalMetaByPaneKey.get(paneKey) : null)
+      const baseTitle =
+        t.title || rt?.paneTitle || rt?.title || info?.title || rt?.agentIdentity || 'Terminal'
       targets.push({
         key: `term:${t.id}`,
         kind: 'terminal',
         sendVia: 'terminal-host',
         id: t.id,
         orcaSessionId: info?.orcaSessionId || null,
-        title: t.title || info?.title || 'Terminal',
-        agent: info?.agent || 'terminal',
+        tabId: rt?.tabId || null,
+        rawTitle: baseTitle,
+        title: baseTitle,
+        agent: info?.agent || rt?.agentIdentity || 'terminal',
         state: info?.state || 'idle',
+        updatedAt: Number.isFinite(info?.updatedAt)
+          ? info.updatedAt
+          : rt?.agentIdentity && Number.isFinite(rt?.lastOutputAt)
+            ? rt.lastOutputAt
+            : 0,
         order: info?.order ?? (1000 + idx),
         envId
       })
@@ -1281,12 +1343,13 @@ export default async function activate(orca) {
     if (localTerminalCount === 0 && envId && cachedEntry) {
       for (const t of cachedEntry.bundle.targets || []) {
         if (t.kind === 'terminal' && t.sendVia === 'terminal-cli') {
-          targets.push(t)
+          targets.push({ ...t })
         }
       }
     }
 
     sortTargetsStable(wsKey, targets, ctx.tabs)
+    disambiguateSplitTerminalTitles(targets)
     const selection = computeTargetSelection(wsKey, targets, ctx)
     return {
       workspace: {
@@ -1329,9 +1392,12 @@ export default async function activate(orca) {
         if (!ctxOverride) {
           return reused
         }
-        const reusedTermSig = terminalIdsSignature(
-          (reused.targets || []).filter((t) => t.kind === 'terminal' && t.sendVia === 'terminal-host')
-        )
+        const reusedTermSig =
+          typeof reused.rawLocalTerminalSig === 'string'
+            ? reused.rawLocalTerminalSig
+            : terminalIdsSignature(
+                (reused.targets || []).filter((t) => t.kind === 'terminal' && t.sendVia === 'terminal-host')
+              )
         const desiredTermSig = terminalIdsSignature(ctxOverride.terminals)
         const tabsMatch = candidate.tabsSig === requestedTabsSig
         const activeMissing = Boolean(
@@ -1397,6 +1463,7 @@ export default async function activate(orca) {
 
     const targets = []
     const terminalMetaById = new Map()
+    const terminalMetaByPaneKey = new Map()
     const wsKey = ctx.workspaceId || ctx.displayName || 'default'
     if (typeof onMetaResolved === 'function') {
       onMetaResolved({ wsKey, tabsSig: tabsSignature(ctx.tabs) })
@@ -1425,17 +1492,26 @@ export default async function activate(orca) {
             order,
             envId: sourceEnvId
           })
-        } else if (a.terminalId) {
-          terminalMetaById.set(a.terminalId, { ...a, order })
-        } else if (a.orcaSessionId) {
-          cliAgentTerminals.push({ ...a, order, envId: sourceEnvId })
+        } else {
+          if (a.terminalId) terminalMetaById.set(a.terminalId, { ...a, order })
+          if (a.paneKey) terminalMetaByPaneKey.set(a.paneKey, { ...a, order })
+          if (!a.terminalId && a.orcaSessionId) {
+            cliAgentTerminals.push({ ...a, order, envId: sourceEnvId })
+          }
         }
       })
       return matched.length
     }
 
-    // Start local Host API agents.list in parallel with CLI probes
+    // Start local Host API agents.list + local terminal liveness/paneKey probe in parallel with CLI probes
     const hostAgentsPromise = orca.host.call('agents.list').catch(() => null)
+    const localTermListPromise =
+      localTerminalCount > 0
+        ? runOrcaJson(['terminal', 'list'], 6000).catch((err) => {
+            orca.log(`local terminal list failed: ${err?.message || err}`)
+            return null
+          })
+        : Promise.resolve(null)
     let prefetchedRemoteTermRes = null
     let prefetchedRemoteTermEnvId = null
     let agentListFailed = false
@@ -1558,14 +1634,22 @@ export default async function activate(orca) {
       orca.log(`orca agent list failed: ${err?.message || err}`)
     }
 
-    // 2. Host API agents.list (already awaited in parallel)
-    const agentRes = await hostAgentsPromise
+    // 2. Host API agents.list + local terminal metadata (already awaited in parallel)
+    const [agentRes, localTermRes] = await Promise.all([hostAgentsPromise, localTermListPromise])
+    const localTermListOk = Boolean(
+      localTermRes && localTermRes.ok !== false && Array.isArray(localTermRes?.result?.terminals)
+    )
+    const localTermListFailed = localTerminalCount > 0 && !localTermListOk
+    const localTermByHandle = localTermListOk
+      ? recordLocalTerminalsSnapshot(localTermRes.result.terminals)
+      : cachedLocalTerminalsSnapshot?.byHandle ?? null
     for (const a of agentRes?.agents || []) {
       if (a.terminalId && !terminalMetaById.has(a.terminalId)) {
         terminalMetaById.set(a.terminalId, {
           agent: a.agent,
           state: a.state,
           title: a.title,
+          updatedAt: Number.isFinite(a.stateStartedAt) ? a.stateStartedAt : 0,
           order: 999
         })
       }
@@ -1578,18 +1662,48 @@ export default async function activate(orca) {
       )
     }
 
-    // 3. Terminals in focused workspace
+    // 3. Terminals in focused workspace (filter out exited/unwritable local tabs via terminal list)
     for (const [idx, t] of (ctx.terminals || []).entries()) {
-      const info = terminalMetaById.get(t.id)
+      const rt = localTermByHandle?.get(t.id) || null
+      if (rt && (rt.writable === false || rt.connected === false)) continue
+      const paneKey = rt?.tabId && rt?.leafId ? `${rt.tabId}:${rt.leafId}` : null
+      const idInfo = terminalMetaById.get(t.id) || null
+      const paneInfo = paneKey ? terminalMetaByPaneKey.get(paneKey) : null
+      const info =
+        idInfo || paneInfo
+          ? {
+              ...(paneInfo || {}),
+              ...(idInfo || {}),
+              orcaSessionId: paneInfo?.orcaSessionId || idInfo?.orcaSessionId || null,
+              agent: idInfo?.agent || paneInfo?.agent || null,
+              state: idInfo?.state || paneInfo?.state || null,
+              title: idInfo?.title || paneInfo?.title || null,
+              updatedAt:
+                Math.max(
+                  Number.isFinite(idInfo?.updatedAt) ? idInfo.updatedAt : 0,
+                  Number.isFinite(paneInfo?.updatedAt) ? paneInfo.updatedAt : 0
+                ) || undefined,
+              order: paneInfo?.order ?? idInfo?.order
+            }
+          : null
+      const baseTitle =
+        t.title || rt?.paneTitle || rt?.title || info?.title || rt?.agentIdentity || 'Terminal'
       targets.push({
         key: `term:${t.id}`,
         kind: 'terminal',
         sendVia: 'terminal-host',
         id: t.id,
         orcaSessionId: info?.orcaSessionId || null,
-        title: t.title || info?.title || 'Terminal',
-        agent: info?.agent || 'terminal',
+        tabId: rt?.tabId || null,
+        rawTitle: baseTitle,
+        title: baseTitle,
+        agent: info?.agent || rt?.agentIdentity || 'terminal',
         state: info?.state || 'idle',
+        updatedAt: Number.isFinite(info?.updatedAt)
+          ? info.updatedAt
+          : rt?.agentIdentity && Number.isFinite(rt?.lastOutputAt)
+            ? rt.lastOutputAt
+            : 0,
         order: info?.order ?? (1000 + idx),
         envId
       })
@@ -1610,17 +1724,27 @@ export default async function activate(orca) {
           return true
         })
         remoteTerms.forEach((rt, idx) => {
-          const info = terminalMetaById.get(rt.handle)
+          const paneKey = rt.tabId && rt.leafId ? `${rt.tabId}:${rt.leafId}` : null
+          const info =
+            terminalMetaById.get(rt.handle) || (paneKey ? terminalMetaByPaneKey.get(paneKey) : null)
+          const baseTitle =
+            rt.paneTitle || rt.title || info?.title || `${rt.agentIdentity || 'Terminal'}`
           targets.push({
             key: `rterm:${rt.handle}`,
             kind: 'terminal',
             sendVia: 'terminal-cli',
             id: rt.handle,
             orcaSessionId: info?.orcaSessionId || null,
-            title: rt.title || info?.title || `${rt.agentIdentity || 'Terminal'}`,
+            tabId: rt.tabId || null,
+            rawTitle: baseTitle,
+            title: baseTitle,
             agent: info?.agent || rt.agentIdentity || 'terminal',
             state: info?.state || 'idle',
-            updatedAt: Number.isFinite(rt.lastOutputAt) ? rt.lastOutputAt : 0,
+            updatedAt: Number.isFinite(info?.updatedAt)
+              ? info.updatedAt
+              : rt.agentIdentity && Number.isFinite(rt.lastOutputAt)
+                ? rt.lastOutputAt
+                : 0,
             order: info?.order ?? (1000 + idx),
             envId
           })
@@ -1650,10 +1774,11 @@ export default async function activate(orca) {
 
     // Keep desktop tab bar order when Orca exposes `tabs`, else stable UI chip order per workspace
     sortTargetsStable(wsKey, targets, ctx.tabs)
+    disambiguateSplitTerminalTitles(targets)
 
     const prevAppliedSeq = latestAppliedFetchSeqByWs.get(wsKey) || 0
     const isLatestForWs = startEpoch === workspaceEpoch && fetchSeq > prevAppliedSeq
-    if (isLatestForWs && !agentListFailed) {
+    if (isLatestForWs && !agentListFailed && !localTermListFailed) {
       detectAndSelectNewlyOpenedTarget(wsKey, targets, ctx)
     }
 
@@ -1664,6 +1789,7 @@ export default async function activate(orca) {
     }
 
     const selection = computeTargetSelection(wsKey, targets, ctx)
+    const rawLocalTerminalSig = terminalIdsSignature(ctx.terminals)
     const bundle = {
       workspace: {
         id: wsKey,
@@ -1674,14 +1800,15 @@ export default async function activate(orca) {
       },
       targets,
       ...selection,
-      agentListFailed
+      agentListFailed,
+      rawLocalTerminalSig
     }
-    if (isLatestForWs && !agentListFailed) {
+    if (isLatestForWs && !agentListFailed && !localTermListFailed) {
       latestAppliedFetchSeqByWs.set(wsKey, fetchSeq)
       cachedTargetBundleByWorkspace.set(wsKey, {
         bundle,
         fetchedAt: Date.now(),
-        localTerminalSig: terminalIdsSignature(ctx.terminals),
+        localTerminalSig: rawLocalTerminalSig,
         tabsSig: tabsSignature(ctx.tabs)
       })
       void syncStatusBar()
@@ -1816,6 +1943,16 @@ export default async function activate(orca) {
     )
   }
 
+  function isAgentPromptBlockedError(sendRes, err) {
+    const code = String(
+      sendRes?.error?.code || sendRes?.result?.send?.refusedReason || sendRes?.result?.send?.reason || err?.code || ''
+    ).toLowerCase()
+    const msg = String(
+      sendRes?.error?.message || sendRes?.result?.send?.message || err?.message || ''
+    ).toLowerCase()
+    return code.includes('agent_prompt_blocked') || msg.includes('agent_prompt_blocked')
+  }
+
   async function deliverToTarget(target, rendered, snippet, mode, options) {
     if (target.sendVia === 'copy-only') {
       const copied = await writeClipboardText(rendered)
@@ -1837,11 +1974,55 @@ export default async function activate(orca) {
       }
     }
 
-    if (target.kind === 'terminal' && target.sendVia === 'terminal-cli') {
+    // Prevent unintended immediate execution when inserting multiline text into a plain shell (raw LF executes line 1).
+    if (
+      target.kind === 'terminal' &&
+      (target.sendVia === 'terminal-host' || target.sendVia === 'terminal-cli') &&
+      mode === 'insert' &&
+      (!target.agent || target.agent === 'terminal') &&
+      /[\r\n]/.test(rendered)
+    ) {
+      const copied = await writeClipboardText(rendered)
+      if (!copied) {
+        return {
+          ok: false,
+          action: 'copy-failed',
+          targetTitle: target.title,
+          message: tr('copyFailed')
+        }
+      }
+      recordUsageInBackground(snippet.id)
+      const pasteKey = process.platform === 'darwin' ? '⌘V' : 'Ctrl+V'
+      return {
+        ok: true,
+        action: 'copied-for-shell-multiline',
+        targetTitle: target.title,
+        message: tr('copiedShellMultiline', { key: pasteKey })
+      }
+    }
+
+    // Route TUI agent sends (`enter: true`) through `orca terminal send` so Orca's settled agentPrompt pipeline
+    // handles bracketed paste, render-quiet wait, permission-prompt guard, and Windows agy prompt staging.
+    // Guard OS argv limits (Windows ~32K chars, Linux ~128KiB per arg) by falling back to host IPC for huge payloads.
+    const withinCliArgLimit =
+      process.platform === 'win32'
+        ? rendered.length <= 16000
+        : Buffer.byteLength(rendered, 'utf8') <= 120000
+    const useTerminalCli =
+      target.kind === 'terminal' &&
+      (target.sendVia === 'terminal-cli' ||
+        (target.sendVia === 'terminal-host' &&
+          mode === 'send' &&
+          withinCliArgLimit &&
+          Boolean(target.agent && target.agent !== 'terminal')))
+
+    if (useTerminalCli) {
       const enter = mode === 'send'
-      const args = ['terminal', 'send', '--terminal', target.id, '--text', rendered]
+      const args = ['terminal', 'send', '--terminal', target.id, `--text=${rendered}`]
       if (enter) args.push('--enter')
-      if (target.envId) args.push('--environment', target.envId)
+      if (target.sendVia === 'terminal-cli' && target.envId) {
+        args.push('--environment', target.envId)
+      }
       const termTimeoutMs =
         typeof options.timeoutMs === 'number' && options.timeoutMs > 0
           ? Math.min(15000, Math.floor(options.timeoutMs))
@@ -1850,30 +2031,35 @@ export default async function activate(orca) {
       try {
         sendRes = await runOrcaJson(args, termTimeoutMs)
       } catch (err) {
-        const errMsg = err?.message || tr('termSendFailed')
-        orca.log(`remote terminal send error: ${errMsg}`)
+        const blocked = isAgentPromptBlockedError(null, err)
+        const errMsg = blocked ? tr('agentPromptBlocked') : err?.message || tr('termSendFailed')
+        orca.log(`terminal cli send error: ${err?.message || err}`)
         return {
           ok: false,
           staleRetryable: false,
-          action: 'send-failed',
+          action: blocked ? 'send-blocked' : 'send-failed',
           targetTitle: target.title,
-          message: tr('sendFailed', { msg: errMsg })
+          message: blocked ? errMsg : tr('sendFailed', { msg: errMsg })
         }
       }
       const remoteSendAccepted = sendRes?.result?.send?.accepted
       if (!sendRes?.ok || remoteSendAccepted === false) {
-        const errMsg =
-          sendRes?.result?.send?.message ||
-          sendRes?.result?.send?.reason ||
-          sendRes?.error?.message ||
-          tr('termSendFailed')
-        orca.log(`remote terminal send error: ${errMsg}`)
+        const blocked = isAgentPromptBlockedError(sendRes, null)
+        const errMsg = blocked
+          ? tr('agentPromptBlocked')
+          : sendRes?.result?.send?.message ||
+            sendRes?.result?.send?.refusedReason ||
+            sendRes?.result?.send?.reason ||
+            sendRes?.error?.message ||
+            tr('termSendFailed')
+        orca.log(`terminal cli send rejected: ${errMsg}`)
         return {
           ok: false,
-          staleRetryable: remoteSendAccepted === false ? false : isStaleTargetCliError(sendRes),
-          action: 'send-failed',
+          staleRetryable:
+            blocked || remoteSendAccepted === false ? false : isStaleTargetCliError(sendRes),
+          action: blocked ? 'send-blocked' : 'send-failed',
           targetTitle: target.title,
-          message: tr('sendFailed', { msg: errMsg })
+          message: blocked ? errMsg : tr('sendFailed', { msg: errMsg })
         }
       }
       recordUsageInBackground(snippet.id)
@@ -1944,7 +2130,7 @@ export default async function activate(orca) {
       }
     }
 
-    const args = ['agent', 'send', '--id', `orca_session_id:${target.id}`, '--text', rendered]
+    const args = ['agent', 'send', '--id', `orca_session_id:${target.id}`, `--text=${rendered}`]
     const steer =
       typeof options.steerRunningChat === 'boolean'
         ? options.steerRunningChat
@@ -2265,7 +2451,9 @@ export default async function activate(orca) {
       const shouldNotifyHiddenCopy =
         res.ok &&
         !panelVisible &&
-        (res.action === 'copied-for-chat' || res.action === 'copied')
+        (res.action === 'copied-for-chat' ||
+          res.action === 'copied-for-shell-multiline' ||
+          res.action === 'copied')
       const shouldNotifyHiddenAlreadySending =
         res.action === 'already-sending' && !panelVisible && settings.showStatusBarPins === false
       if (!res.ok || shouldNotifyHiddenCopy || shouldNotifyHiddenAlreadySending) {
@@ -2581,8 +2769,9 @@ export default async function activate(orca) {
 
     const cached = cachedTargetBundleByWorkspace.get(wsKey)
     if (cached && cached.bundle.targets.length > 0) {
-      const nextTargets = [...cached.bundle.targets]
+      const nextTargets = cached.bundle.targets.map((t) => ({ ...t }))
       sortTargetsStable(wsKey, nextTargets)
+      disambiguateSplitTerminalTitles(nextTargets)
       const selection = computeTargetSelection(wsKey, nextTargets, ctx || activeContext)
       const updated = { ...cached.bundle, targets: nextTargets, ...selection }
       cached.bundle = updated
