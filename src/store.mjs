@@ -300,11 +300,12 @@ export function normalizeState(raw, lang = 'en') {
   if (!raw || typeof raw !== 'object') {
     return createDefaultState(lang)
   }
-  const folders = Array.isArray(raw.folders) && raw.folders.length > 0
+  const parsedFolders = Array.isArray(raw.folders) && raw.folders.length > 0
     ? raw.folders
-        .filter((f) => f && typeof f.id === 'string' && typeof f.name === 'string' && f.name.trim())
+        .filter((f) => f && typeof f.id === 'string' && f.id.trim() && typeof f.name === 'string' && f.name.trim())
         .map((f) => ({ id: f.id.trim(), name: f.name.trim().slice(0, 40) }))
-    : createDefaultState(lang).folders
+    : []
+  const folders = parsedFolders.length > 0 ? parsedFolders : createDefaultState(lang).folders
 
   const folderIds = new Set(folders.map((f) => f.id))
   const fallbackFolderId = folders[0].id
@@ -516,6 +517,37 @@ export function mergeLocalUsage(incomingState, localState) {
   }
 }
 
+export function validateImportedStateObject(parsed) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'JSON must be a Quick Prompts object' }
+  }
+  if (!Array.isArray(parsed.snippets)) {
+    return { ok: false, error: 'Missing snippets array in Quick Prompts JSON' }
+  }
+  if (parsed.folders !== undefined) {
+    if (!Array.isArray(parsed.folders)) {
+      return { ok: false, error: 'Invalid folders field in Quick Prompts JSON' }
+    }
+    if (parsed.folders.length > 0) {
+      const hasValidFolder = parsed.folders.some(
+        (f) => f && typeof f === 'object' && typeof f.id === 'string' && f.id.trim() && typeof f.name === 'string' && f.name.trim()
+      )
+      if (!hasValidFolder) {
+        return { ok: false, error: 'No valid folders found in Quick Prompts JSON' }
+      }
+    }
+  }
+  if (parsed.snippets.length > 0) {
+    const hasValidSnippet = parsed.snippets.some(
+      (s) => s && typeof s === 'object' && typeof s.id === 'string' && s.id.trim() && typeof s.text === 'string' && s.text.trim()
+    )
+    if (!hasValidSnippet) {
+      return { ok: false, error: 'No valid snippets found in Quick Prompts JSON' }
+    }
+  }
+  return { ok: true }
+}
+
 export function inspectSyncFile(rawPath) {
   const filePath = resolveSyncPath(rawPath)
   if (!filePath) return { status: 'empty', filePath: null }
@@ -540,8 +572,9 @@ export function inspectSyncFile(rawPath) {
   } catch (err) {
     return { status: 'invalid', filePath, error: err?.message || String(err) }
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { status: 'invalid', filePath, error: 'Sync JSON must be an object' }
+  const validation = validateImportedStateObject(parsed)
+  if (!validation.ok) {
+    return { status: 'invalid', filePath, error: validation.error }
   }
   const safeParsed = Number.isFinite(parsed.updatedAt) ? parsed : { ...parsed, updatedAt: 0 }
   const normalized = normalizeState(safeParsed)
@@ -565,12 +598,16 @@ export function readSyncFile(rawPath) {
   }
 }
 
-export function writeSyncFile(rawPath, state) {
+export function writeSyncFile(rawPath, state, { exclusive = false } = {}) {
   const filePath = resolveSyncPath(rawPath)
   if (!filePath) return { synced: false, filePath: null }
   const dir = path.dirname(filePath)
   mkdirSync(dir, { recursive: true })
   const payload = JSON.stringify(state, null, 2) + '\n'
+  if (exclusive) {
+    writeFileSync(filePath, payload, { encoding: 'utf8', flag: 'wx' })
+    return { synced: true, filePath, contentSig: syncContentSignature(state) }
+  }
   const tmpPath = path.join(dir, `.${path.basename(filePath)}.tmp-${process.pid}-${Date.now()}`)
   try {
     writeFileSync(tmpPath, payload, 'utf8')

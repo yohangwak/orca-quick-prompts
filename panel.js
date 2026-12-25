@@ -1171,7 +1171,7 @@
       els.pinFilterBtn.setAttribute('aria-pressed', String(pinnedOnly))
     }
 
-    const pinnedCount = state.snippets.filter((s) => s.pinned).length
+    const pinnedCount = getPinnedSlots().filter(Boolean).length
     const showBar = settings.showStatusBarPins !== false
     els.pinSummary.classList.toggle('hidden-bar', !showBar)
     els.pinSummary.classList.toggle('filter-on', pinnedOnly)
@@ -2161,10 +2161,11 @@
     renderFolderChips(created.id)
   }
 
-  function renderScopeChips(allowProjectWithoutActive = false) {
+  function renderScopeChips(existingProjectName = null) {
     if (!els.scopeChips) return
     const selected = els.fScope.value === 'project' ? 'project' : 'global'
-    const canPickProject = Boolean(workspace?.projectName) || allowProjectWithoutActive
+    const displayProjectName = existingProjectName || workspace?.projectName || null
+    const canPickProject = Boolean(displayProjectName)
     els.scopeChips.innerHTML = ''
 
     const opts = [
@@ -2178,11 +2179,11 @@
       {
         id: 'project',
         icon: FOLDER_ICO_SVG,
-        label: workspace?.projectName
-          ? tr('scopeProjectChip', { project: workspace.projectName })
+        label: displayProjectName
+          ? tr('scopeProjectChip', { project: displayProjectName })
           : tr('scopeProjectNoneChip'),
-        title: workspace?.projectName
-          ? tr('scopeProjectTitle', { project: workspace.projectName })
+        title: displayProjectName
+          ? tr('scopeProjectTitle', { project: displayProjectName })
           : tr('scopeProjectNoneTitle'),
         disabled: !canPickProject
       }
@@ -2198,7 +2199,7 @@
       btn.addEventListener('click', () => {
         if (opt.disabled) return
         els.fScope.value = opt.id
-        renderScopeChips(allowProjectWithoutActive)
+        renderScopeChips(existingProjectName)
         renderPinSlotPicker(true)
       })
       els.scopeChips.appendChild(btn)
@@ -2487,9 +2488,13 @@
     if (!isPinned) return
 
     const editingId = els.fSnippetId.value.trim()
-    const scope = els.fScope.value === 'project' && workspace?.projectName ? 'project' : 'global'
-    const projName = scope === 'project' ? workspace?.projectName || null : null
     const existing = editingId ? state.snippets.find((s) => s.id === editingId) : null
+    const targetProjectName =
+      existing && existing.scope === 'project' && existing.projectName
+        ? existing.projectName
+        : workspace?.projectName || null
+    const scope = els.fScope.value === 'project' && targetProjectName ? 'project' : 'global'
+    const projName = scope === 'project' ? targetProjectName : null
     const existingSlot =
       existing && existing.pinned && Number.isInteger(existing.pinSlot) && existing.pinSlot >= 1 && existing.pinSlot <= MAX_PINNED
         ? existing.pinSlot
@@ -2605,7 +2610,7 @@
     els.inlineFolderBar?.classList.add('hidden')
     renderFolderChips(isEdit ? snippet.folderId : defaultFolderId || state.folders[0]?.id)
     els.fScope.value = isEdit ? snippet.scope : 'global'
-    renderScopeChips(Boolean(isEdit && snippet.scope === 'project'))
+    renderScopeChips(isEdit && snippet.scope === 'project' ? snippet.projectName || null : null)
     els.fMode.value = isEdit ? snippet.mode : 'send'
     renderModeChips()
     els.fPinned.checked = isEdit ? Boolean(snippet.pinned) : false
@@ -3005,9 +3010,13 @@
     if (!label || !text.trim()) return
 
     const wantPin = els.fPinned.checked
-    const scope = els.fScope.value === 'project' && workspace?.projectName ? 'project' : 'global'
-    const projectName = scope === 'project' ? workspace.projectName : null
     const existing = state.snippets.find((s) => s.id === id)
+    const targetProjectName =
+      existing && existing.scope === 'project' && existing.projectName
+        ? existing.projectName
+        : workspace?.projectName || null
+    const scope = els.fScope.value === 'project' && targetProjectName ? 'project' : 'global'
+    const projectName = scope === 'project' ? targetProjectName : null
     const existingSlot =
       existing && existing.pinned && Number.isInteger(existing.pinSlot) && existing.pinSlot >= 1 && existing.pinSlot <= MAX_PINNED
         ? existing.pinSlot
@@ -3632,7 +3641,7 @@
     if (document.hidden || softRefreshInFlight) return
     if (Date.now() - lastTargetsUpdatedAt < minAgeMs) return
     softRefreshInFlight = true
-    void req('targets.list', { forceFresh: true })
+    void req('targets.list')
       .then((res) => {
         if (res) applyTargetsBundle(res)
       })
@@ -3646,26 +3655,84 @@
     notifyVisibility()
     if (!document.hidden) maybeRefreshTargetsSoft(1000)
   })
-  document.addEventListener('pointerenter', () => maybeRefreshTargetsSoft(1500))
-  window.addEventListener('focus', () => maybeRefreshTargetsSoft(1500))
+  document.addEventListener('pointerenter', () =>
+    maybeRefreshTargetsSoft(hostSupportsActiveAgent && hostSupportsTabs ? 3000 : 1500)
+  )
+  window.addEventListener('focus', () =>
+    maybeRefreshTargetsSoft(hostSupportsActiveAgent && hostSupportsTabs ? 3000 : 1500)
+  )
   window.addEventListener('pagehide', () => notifyVisibility(false))
   setInterval(() => {
     if (!computeIsVisible() || softRefreshInFlight) return
     if (draggingTargetKey || draggingSnippetId || draggingFolderId) return
     if (!els.snippetModal.classList.contains('hidden') || !els.settingsModal.classList.contains('hidden')) return
-    maybeRefreshTargetsSoft(3500)
+    maybeRefreshTargetsSoft(hostSupportsActiveAgent && hostSupportsTabs ? 25000 : 3500)
   }, 4000)
   if (typeof ResizeObserver === 'function') {
     new ResizeObserver(() => notifyVisibility()).observe(document.documentElement)
   }
 
+  function getSmartTopOrderSig(st) {
+    if (!st?.ui?.smartTop || !Array.isArray(st.snippets)) return ''
+    const projName = workspace?.projectName || null
+    return st.snippets
+      .filter((s) => (s.useCount || 0) > 0 && (s.scope !== 'project' || (projName && s.projectName === projName)))
+      .sort((a, b) => (b.useCount - a.useCount) || (b.lastUsedAt - a.lastUsedAt))
+      .slice(0, 3)
+      .map((s) => s.id)
+      .join(',')
+  }
+
+  function syncSettingsModalControlsFromState() {
+    if (els.settingsModal.classList.contains('hidden')) return
+    if (els.autoSelectNewTabCheck) {
+      els.autoSelectNewTabCheck.checked = settings.autoSelectNewTab !== false
+    }
+    if (els.autoMultiTabCheck) {
+      els.autoMultiTabCheck.checked = Boolean(settings.autoSelectRecentMultiTab)
+    }
+    if (els.showStatusBarPinsCheck) {
+      els.showStatusBarPinsCheck.checked = settings.showStatusBarPins !== false
+    }
+    if (els.smartTopCheck) {
+      els.smartTopCheck.checked = Boolean(state.ui?.smartTop)
+    }
+    if (els.hoverPreviewCheck) {
+      els.hoverPreviewCheck.checked = state.ui?.hoverPreview !== false
+    }
+    if (els.syncPathInput && document.activeElement !== els.syncPathInput && !pendingSyncConflict) {
+      els.syncPathInput.value = settings.syncFilePath || ''
+    }
+  }
+
+  let deferredSmartTopRenderTimer = null
+
   if (window.orca.plugin?.on) {
     window.orca.plugin.on('state.changed', (payload) => {
+      const prevSmartSig = getSmartTopOrderSig(state)
       if (payload?.state) state = payload.state
       if (payload?.settings) settings = payload.settings
       if (payload?.syncStatus) syncStatus = payload.syncStatus
-      render()
       renderSyncUi()
+
+      if (payload?.usageOnly) {
+        if (state.ui?.smartTop) {
+          const nextSmartSig = getSmartTopOrderSig(state)
+          if (nextSmartSig !== prevSmartSig) {
+            clearTimeout(deferredSmartTopRenderTimer)
+            deferredSmartTopRenderTimer = setTimeout(() => {
+              deferredSmartTopRenderTimer = null
+              if (!cardMenuState.snippetId) renderContent()
+            }, 380)
+          }
+        }
+        return
+      }
+
+      clearTimeout(deferredSmartTopRenderTimer)
+      deferredSmartTopRenderTimer = null
+      render()
+      syncSettingsModalControlsFromState()
       if (payload?.syncedFromExternal) {
         showToast(tr('syncAutoPulled'))
       }

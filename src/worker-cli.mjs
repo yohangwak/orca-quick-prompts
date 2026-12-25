@@ -137,17 +137,80 @@ export async function findOrcaBin() {
   return process.platform === 'linux' ? 'orca-ide' : 'orca'
 }
 
+function sanitizeExecError(error) {
+  if (error?.killed || error?.code === 'ETIMEDOUT' || error?.signal === 'SIGTERM') {
+    return Object.assign(new Error('Orca CLI timed out'), { code: 'ETIMEDOUT' })
+  }
+  if (error?.code === 'ENOENT') {
+    return Object.assign(new Error('Orca CLI binary not found'), { code: 'ENOENT' })
+  }
+  const stderrLine =
+    typeof error?.stderr === 'string'
+      ? error.stderr
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .find(Boolean) || ''
+      : ''
+  const exitPart =
+    typeof error?.code === 'number'
+      ? `exit ${error.code}`
+      : typeof error?.code === 'string' && error.code
+        ? error.code
+        : 'failed'
+  const detail = stderrLine ? stderrLine.slice(0, 240) : `Orca CLI ${exitPart}`
+  return Object.assign(new Error(detail), {
+    code: error?.code ?? 'CLI_ERROR'
+  })
+}
+
+export function parseJsonOutput(rawText) {
+  if (typeof rawText !== 'string') return null
+  const text = rawText.trim()
+  if (!text || (!text.startsWith('{') && !text.startsWith('['))) return null
+  try {
+    const parsed = JSON.parse(text)
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
 export async function runOrcaJson(args, timeoutMs = 10000) {
   const bin = await findOrcaBin()
-  const { stdout } = await runExecFile(bin, [...args, '--json'], { timeoutMs })
-  const text = stdout.trim()
-  if (!text) return null
-  return JSON.parse(text)
+  try {
+    const { stdout } = await runExecFile(bin, [...args, '--json'], { timeoutMs })
+    const text = stdout.trim()
+    if (!text) return null
+    return JSON.parse(text)
+  } catch (error) {
+    // Orca CLI exits 1 when returning structured JSON errors (`{ ok: false, error: ... }`)
+    // or structured rejections (`result.send.accepted === false`, `result.status === 'refused'`).
+    const parsed = parseJsonOutput(error?.stdout)
+    if (parsed && !Array.isArray(parsed)) {
+      if (
+        parsed.ok === false ||
+        parsed.result?.send?.accepted === false ||
+        parsed.result?.status === 'refused'
+      ) {
+        return parsed
+      }
+      return {
+        ...parsed,
+        ok: false,
+        error: parsed.error || { code: 'CLI_EXIT_NONZERO', message: sanitizeExecError(error).message }
+      }
+    }
+    throw sanitizeExecError(error)
+  }
 }
 
 export async function runOrca(args, timeoutMs = 10000) {
   const bin = await findOrcaBin()
-  return runExecFile(bin, args, { timeoutMs })
+  try {
+    return await runExecFile(bin, args, { timeoutMs })
+  } catch (error) {
+    throw sanitizeExecError(error)
+  }
 }
 
 export async function readClipboardText() {

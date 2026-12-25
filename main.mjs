@@ -14,6 +14,7 @@ import {
   resolveSyncPath,
   syncContentSignature,
   toneToStatusBarTone,
+  validateImportedStateObject,
   writeSyncFile
 } from './src/store.mjs'
 import {
@@ -104,6 +105,8 @@ export default async function activate(orca) {
   let inFlightListTargets = null // { wsKey, promise }
   let targetListSeq = 0
   let lastAppliedTargetSeq = 0
+  let targetFetchSeq = 0
+  const latestAppliedFetchSeqByWs = new Map()
   let workspaceEpoch = 0
   let lastActiveWsKey = null
   let agentStatusDebounceTimer = null
@@ -112,6 +115,10 @@ export default async function activate(orca) {
   let effectiveShortcuts = loadEffectiveShortcuts()
   let lastShortcutsJson = JSON.stringify(effectiveShortcuts)
   let stopKeybindingsWatch = null
+  let stopSettingsWatch = null
+  let persistQueue = Promise.resolve()
+  let syncConfigGeneration = 0
+  let internalSyncSettingUpdateInFlight = false
   let syncFileWatcher = null
   let syncWatchDebounceTimer = null
   let watchedSyncFilePath = null
@@ -148,8 +155,8 @@ export default async function activate(orca) {
     syncStatus.watching = false
   }
 
-  function writeSyncFileTracked(rawPath, targetState) {
-    const res = writeSyncFile(rawPath, targetState)
+  function writeSyncFileTracked(rawPath, targetState, options = {}) {
+    const res = writeSyncFile(rawPath, targetState, options)
     if (res.synced) {
       lastSelfSyncSig = res.contentSig || syncContentSignature(targetState)
       lastSelfSyncWriteAt = Date.now()
@@ -160,12 +167,55 @@ export default async function activate(orca) {
     return res
   }
 
-  async function pullExternalSyncFileIfNewer({ notifyPanel = true } = {}) {
-    if (!settings.syncFilePath) return false
-    const inspected = inspectSyncFile(settings.syncFilePath)
+  async function pullExternalSyncFileLocked(expectedSyncPath, startGen) {
+    if (
+      startGen !== syncConfigGeneration ||
+      !settings.syncFilePath ||
+      settings.syncFilePath !== expectedSyncPath
+    ) {
+      return { pulled: false }
+    }
+    const inspected = inspectSyncFile(expectedSyncPath)
     if (inspected.status === 'invalid' || inspected.status === 'error') {
       syncStatus.filePath = inspected.filePath
       syncStatus.error = inspected.error || 'Sync file read error'
+      return { pulled: false, statusError: true }
+    }
+    if (inspected.status !== 'ok') return { pulled: false }
+    syncStatus.filePath = inspected.filePath
+    syncStatus.error = null
+    if (
+      inspected.contentSig === lastSelfSyncSig &&
+      Date.now() - lastSelfSyncWriteAt < 2000
+    ) {
+      return { pulled: false }
+    }
+    const localSig = syncContentSignature(state)
+    if (inspected.contentSig === localSig) {
+      return { pulled: false }
+    }
+    const isUntouched = detectUntouchedSampleLocale(state) !== null
+    if (!isUntouched && inspected.state.updatedAt < state.updatedAt) {
+      return { pulled: false }
+    }
+    state = mergeLocalUsage(inspected.state, state)
+    syncStatus.lastSyncedAt = Date.now()
+    try {
+      await orca.host.call('storage.set', { key: STORAGE_KEY, value: state })
+    } catch (err) {
+      orca.log(`external sync storage.set failed: ${err?.message || err}`)
+    }
+    return { pulled: true, filePath: inspected.filePath }
+  }
+
+  async function pullExternalSyncFileIfNewer({ notifyPanel = true } = {}) {
+    const startGen = syncConfigGeneration
+    const expectedSyncPath = settings.syncFilePath
+    if (!expectedSyncPath) return false
+    const applied = await enqueueStateWrite(() =>
+      pullExternalSyncFileLocked(expectedSyncPath, startGen)
+    )
+    if (applied.statusError) {
       if (notifyPanel) {
         try {
           orca.panels.post('sync.status', { syncStatus: getSyncStatusSnapshot() })
@@ -175,31 +225,7 @@ export default async function activate(orca) {
       }
       return false
     }
-    if (inspected.status !== 'ok') return false
-    syncStatus.filePath = inspected.filePath
-    syncStatus.error = null
-    if (
-      inspected.contentSig === lastSelfSyncSig &&
-      Date.now() - lastSelfSyncWriteAt < 2000
-    ) {
-      return false
-    }
-    const localSig = syncContentSignature(state)
-    if (inspected.contentSig === localSig) {
-      return false
-    }
-    const isUntouched = detectUntouchedSampleLocale(state) !== null
-    if (!isUntouched && inspected.state.updatedAt < state.updatedAt) {
-      return false
-    }
-    const merged = mergeLocalUsage(inspected.state, state)
-    state = merged
-    syncStatus.lastSyncedAt = Date.now()
-    try {
-      await orca.host.call('storage.set', { key: STORAGE_KEY, value: state })
-    } catch (err) {
-      orca.log(`external sync storage.set failed: ${err?.message || err}`)
-    }
+    if (!applied.pulled) return false
     await syncStatusBar()
     if (notifyPanel) {
       try {
@@ -213,7 +239,7 @@ export default async function activate(orca) {
         // Panel closed
       }
     }
-    orca.log(`Auto-synced external changes from ${inspected.filePath}`)
+    orca.log(`Auto-synced external changes from ${applied.filePath}`)
     return true
   }
 
@@ -297,7 +323,65 @@ export default async function activate(orca) {
       stopKeybindingsWatch()
       stopKeybindingsWatch = null
     }
+    if (stopSettingsWatch) {
+      if (typeof stopSettingsWatch.dispose === 'function') {
+        stopSettingsWatch.dispose()
+      } else if (typeof stopSettingsWatch === 'function') {
+        stopSettingsWatch()
+      }
+      stopSettingsWatch = null
+    }
     stopSyncWatcher()
+  }
+
+  function enqueueStateWrite(task) {
+    const next = persistQueue.then(task, task)
+    persistQueue = next.catch(() => {})
+    return next
+  }
+
+  async function handleExternalSettingsChange() {
+    if (internalSyncSettingUpdateInFlight) return
+    const res = await enqueueStateWrite(async () => {
+      if (internalSyncSettingUpdateInFlight) return { changed: false }
+      const prev = { ...settings }
+      const prevSig = JSON.stringify(prev)
+      await loadSettings()
+      if (JSON.stringify(settings) === prevSig) return { changed: false }
+
+      if (settings.syncFilePath !== prev.syncFilePath) {
+        syncConfigGeneration += 1
+        if (!settings.syncFilePath) {
+          stopSyncWatcher()
+          syncStatus.active = false
+          syncStatus.filePath = null
+          syncStatus.error = null
+        } else {
+          ensureSyncWatcher()
+          await pullExternalSyncFileLocked(settings.syncFilePath, syncConfigGeneration).catch(() => {})
+        }
+      }
+      return {
+        changed: true,
+        autoMultiChanged: settings.autoSelectRecentMultiTab !== prev.autoSelectRecentMultiTab
+      }
+    })
+    if (!res.changed) return
+
+    await syncStatusBar()
+    try {
+      orca.panels.post('state.changed', {
+        state,
+        settings,
+        syncStatus: getSyncStatusSnapshot()
+      })
+    } catch {
+      // Panel closed
+    }
+
+    if (res.autoMultiChanged) {
+      scheduleFreshTargetsRefresh(null, { syncBar: true, minStartedAt: Date.now() })
+    }
   }
 
   async function loadSettings() {
@@ -323,84 +407,88 @@ export default async function activate(orca) {
   }
 
   async function loadState(preferSyncFile = true) {
-    await loadSettings()
-    let stored = null
-    try {
-      const res = await orca.host.call('storage.get', { key: STORAGE_KEY })
-      if (res && res.value) {
-        stored = normalizeState(res.value, uiLocale)
+    return enqueueStateWrite(async () => {
+      await loadSettings()
+      let stored = null
+      try {
+        const res = await orca.host.call('storage.get', { key: STORAGE_KEY })
+        if (res && res.value) {
+          stored = normalizeState(res.value, uiLocale)
+        }
+      } catch (err) {
+        orca.log(`storage.get failed: ${err?.message || err}`)
       }
-    } catch (err) {
-      orca.log(`storage.get failed: ${err?.message || err}`)
-    }
 
-    let next = stored || createDefaultState(uiLocale)
-    let loadedFromSyncFile = false
+      let next = stored || createDefaultState(uiLocale)
+      let loadedFromSyncFile = false
 
-    if (preferSyncFile && settings.syncFilePath) {
-      const inspected = inspectSyncFile(settings.syncFilePath)
-      if (inspected.status === 'ok') {
-        syncStatus.filePath = inspected.filePath
-        syncStatus.error = null
-        const isUntouchedLocal = !stored || detectUntouchedSampleLocale(next) !== null
-        if (isUntouchedLocal || inspected.state.updatedAt > (stored ? stored.updatedAt : 0)) {
-          next = mergeLocalUsage(inspected.state, stored)
-          loadedFromSyncFile = true
-          syncStatus.lastSyncedAt = Date.now()
+      if (preferSyncFile && settings.syncFilePath) {
+        const inspected = inspectSyncFile(settings.syncFilePath)
+        if (inspected.status === 'ok') {
+          syncStatus.filePath = inspected.filePath
+          syncStatus.error = null
+          const isUntouchedLocal = !stored || detectUntouchedSampleLocale(next) !== null
+          if (isUntouchedLocal || inspected.state.updatedAt > (stored ? stored.updatedAt : 0)) {
+            next = mergeLocalUsage(inspected.state, stored)
+            loadedFromSyncFile = true
+            syncStatus.lastSyncedAt = Date.now()
+            try {
+              await orca.host.call('storage.set', { key: STORAGE_KEY, value: next })
+            } catch {
+              // Ignore storage write error
+            }
+          }
+        } else if (inspected.status === 'invalid' || inspected.status === 'error') {
+          syncStatus.filePath = inspected.filePath
+          syncStatus.error = inspected.error || 'Sync file read error'
+          orca.log(`syncFile read error (${inspected.status}): ${syncStatus.error}`)
+        }
+      }
+
+      if (hasConfirmedUiLocale && !loadedFromSyncFile) {
+        const reseeded = stored ? reseedUntouchedState(next, uiLocale) : null
+        if (reseeded) {
+          next = reseeded
           try {
             await orca.host.call('storage.set', { key: STORAGE_KEY, value: next })
           } catch {
             // Ignore storage write error
           }
-        }
-      } else if (inspected.status === 'invalid' || inspected.status === 'error') {
-        syncStatus.filePath = inspected.filePath
-        syncStatus.error = inspected.error || 'Sync file read error'
-        orca.log(`syncFile read error (${inspected.status}): ${syncStatus.error}`)
-      }
-    }
-
-    if (hasConfirmedUiLocale && !loadedFromSyncFile) {
-      const reseeded = stored ? reseedUntouchedState(next, uiLocale) : null
-      if (reseeded) {
-        next = reseeded
-        try {
-          await orca.host.call('storage.set', { key: STORAGE_KEY, value: next })
-        } catch {
-          // Ignore storage write error
-        }
-      } else if (!stored) {
-        try {
-          await orca.host.call('storage.set', { key: STORAGE_KEY, value: next })
-        } catch {
-          // Ignore initial seed error
+        } else if (!stored) {
+          try {
+            await orca.host.call('storage.set', { key: STORAGE_KEY, value: next })
+          } catch {
+            // Ignore initial seed error
+          }
         }
       }
-    }
 
-    if (preferSyncFile && settings.syncFilePath && !loadedFromSyncFile && (stored || hasConfirmedUiLocale)) {
-      const existingFile = inspectSyncFile(settings.syncFilePath)
-      if (existingFile.status === 'missing') {
-        try {
-          writeSyncFileTracked(settings.syncFilePath, next)
-        } catch (err) {
-          syncStatus.error = err?.message || String(err)
-          orca.log(`initial syncFile write failed: ${syncStatus.error}`)
+      if (preferSyncFile && settings.syncFilePath && !loadedFromSyncFile && (stored || hasConfirmedUiLocale)) {
+        const existingFile = inspectSyncFile(settings.syncFilePath)
+        if (existingFile.status === 'missing') {
+          try {
+            writeSyncFileTracked(settings.syncFilePath, next, { exclusive: true })
+          } catch (err) {
+            if (err?.code !== 'EEXIST') {
+              syncStatus.error = err?.message || String(err)
+              orca.log(`initial syncFile write failed: ${syncStatus.error}`)
+            }
+          }
         }
       }
-    }
 
-    state = next
-    ensureSyncWatcher()
-    await syncStatusBar()
-    return state
+      state = next
+      ensureSyncWatcher()
+      await syncStatusBar()
+      return state
+    })
   }
 
-  async function persistState(
+  async function persistStateLocked(
     nextRaw,
-    { touchTimestamp = true, skipStatusBar = false, skipSyncFile = false } = {}
+    { touchTimestamp = true, skipStatusBar = false, skipSyncFile = false, usageOnly = false } = {}
   ) {
-    const normalized = normalizeState(nextRaw)
+    const normalized = normalizeState(nextRaw, uiLocale)
     if (touchTimestamp) {
       normalized.updatedAt = Date.now()
     }
@@ -425,12 +513,17 @@ export default async function activate(orca) {
         state,
         settings,
         syncResult,
-        syncStatus: getSyncStatusSnapshot()
+        syncStatus: getSyncStatusSnapshot(),
+        usageOnly: Boolean(usageOnly)
       })
     } catch {
       // No open panels
     }
     return { state, settings, syncResult, syncStatus: getSyncStatusSnapshot() }
+  }
+
+  async function persistState(nextRaw, options = {}) {
+    return enqueueStateWrite(() => persistStateLocked(nextRaw, options))
   }
 
   function getPinnedSlots() {
@@ -615,9 +708,10 @@ export default async function activate(orca) {
     try {
       const res = await runOrcaJson(['plugin', 'list'], 6000)
       const plugins = res?.result?.plugins || []
-      const match = plugins.find(
+      const matches = plugins.filter(
         (p) => typeof p?.pluginKey === 'string' && p.pluginKey.endsWith('.quick-prompts')
       )
+      const match = matches.find((p) => p.status === 'running') || matches[0]
       if (match) {
         cachedPluginKey = match.pluginKey
         return cachedPluginKey
@@ -1121,7 +1215,7 @@ export default async function activate(orca) {
     activeContext = ctx
     const wsKey = ctx.workspaceId || ctx.displayName || 'default'
     const meta = buildWorkspaceMetaFromContext(ctx, cachedWorkspaceList?.workspaces || [])
-    if (meta.projectName && meta.projectName !== activeProjectName) {
+    if (meta.projectName !== activeProjectName) {
       activeProjectName = meta.projectName
       void syncStatusBar()
     }
@@ -1202,18 +1296,30 @@ export default async function activate(orca) {
     }
   }
 
-  async function listTargets({ forceFresh = false, ctxOverride = null, expectedEpoch = null } = {}) {
+  async function listTargets({
+    forceFresh = false,
+    bypassInFlight = false,
+    minStartedAt = 0,
+    ctxOverride = null,
+    expectedEpoch = null
+  } = {}) {
     const requestedWsKey = ctxOverride
       ? ctxOverride.workspaceId || ctxOverride.displayName || 'default'
       : null
     const requestedTabsSig = ctxOverride ? tabsSignature(ctxOverride.tabs) : null
-    if (!forceFresh && inFlightListTargets) {
+    const reqEpoch = typeof expectedEpoch === 'number' ? expectedEpoch : workspaceEpoch
+    if (!bypassInFlight && inFlightListTargets) {
       const candidate = inFlightListTargets
       const sameWorkspace =
         requestedWsKey !== null
           ? candidate.wsKey === requestedWsKey
           : !lastActiveWsKey || candidate.wsKey === lastActiveWsKey
-      if (sameWorkspace) {
+      const freshEnough =
+        !forceFresh ||
+        (candidate.epoch === reqEpoch &&
+          candidate.startedAt >= minStartedAt &&
+          Date.now() - candidate.startedAt < 400)
+      if (sameWorkspace && freshEnough) {
         const reused = await candidate.promise
         if (!ctxOverride) {
           return reused
@@ -1246,7 +1352,13 @@ export default async function activate(orca) {
         }
       }
     }
-    const entry = { wsKey: requestedWsKey, tabsSig: requestedTabsSig, promise: null }
+    const entry = {
+      wsKey: requestedWsKey,
+      tabsSig: requestedTabsSig,
+      epoch: reqEpoch,
+      startedAt: Date.now(),
+      promise: null
+    }
     const run = listTargetsUncached({
       ctxOverride,
       expectedEpoch,
@@ -1270,6 +1382,7 @@ export default async function activate(orca) {
     onMetaResolved = null
   } = {}) {
     const startEpoch = typeof expectedEpoch === 'number' ? expectedEpoch : workspaceEpoch
+    const fetchSeq = ++targetFetchSeq
     await ensureTargetsStateReady()
     const meta = await resolveActiveWorkspaceMeta(ctxOverride, startEpoch)
     const ctx = meta.context
@@ -1526,7 +1639,12 @@ export default async function activate(orca) {
 
     // Keep desktop tab bar order when Orca exposes `tabs`, else stable UI chip order per workspace
     sortTargetsStable(wsKey, targets, ctx.tabs)
-    detectAndSelectNewlyOpenedTarget(wsKey, targets, ctx)
+
+    const prevAppliedSeq = latestAppliedFetchSeqByWs.get(wsKey) || 0
+    const isLatestForWs = startEpoch === workspaceEpoch && fetchSeq > prevAppliedSeq
+    if (isLatestForWs) {
+      detectAndSelectNewlyOpenedTarget(wsKey, targets, ctx)
+    }
 
     if (targets.length === 0) {
       orca.log(
@@ -1546,13 +1664,16 @@ export default async function activate(orca) {
       targets,
       ...selection
     }
-    cachedTargetBundleByWorkspace.set(wsKey, {
-      bundle,
-      fetchedAt: Date.now(),
-      localTerminalSig: terminalIdsSignature(ctx.terminals),
-      tabsSig: tabsSignature(ctx.tabs)
-    })
-    void syncStatusBar()
+    if (isLatestForWs) {
+      latestAppliedFetchSeqByWs.set(wsKey, fetchSeq)
+      cachedTargetBundleByWorkspace.set(wsKey, {
+        bundle,
+        fetchedAt: Date.now(),
+        localTerminalSig: terminalIdsSignature(ctx.terminals),
+        tabsSig: tabsSignature(ctx.tabs)
+      })
+      void syncStatusBar()
+    }
     return bundle
   }
 
@@ -1622,17 +1743,40 @@ export default async function activate(orca) {
   }
 
   function recordUsageInBackground(snippetId) {
-    const idx = state.snippets.findIndex((s) => s.id === snippetId)
-    if (idx === -1) return
-    const nextSnippets = state.snippets.map((s, i) =>
-      i === idx ? { ...s, useCount: (s.useCount || 0) + 1, lastUsedAt: Date.now() } : s
-    )
-    void persistState(
-      { ...state, snippets: nextSnippets },
-      { touchTimestamp: false, skipStatusBar: true, skipSyncFile: true }
-    ).catch((err) => {
+    void enqueueStateWrite(async () => {
+      const idx = state.snippets.findIndex((s) => s.id === snippetId)
+      if (idx === -1) return
+      const nextSnippets = state.snippets.map((s, i) =>
+        i === idx ? { ...s, useCount: (s.useCount || 0) + 1, lastUsedAt: Date.now() } : s
+      )
+      state = { ...state, snippets: nextSnippets }
+      await orca.host.call('storage.set', { key: STORAGE_KEY, value: state })
+      try {
+        orca.panels.post('state.changed', {
+          state,
+          settings,
+          syncStatus: getSyncStatusSnapshot(),
+          usageOnly: true
+        })
+      } catch {
+        // Panel closed
+      }
+    }).catch((err) => {
       orca.log(`recordUsage failed: ${err?.message || err}`)
     })
+  }
+
+  function isStaleTargetCliError(sendRes) {
+    if (!sendRes || sendRes.ok !== false) return false
+    if (sendRes.error?.data?.effectsApplied === true) return false
+    const code = typeof sendRes.error?.code === 'string' ? sendRes.error.code.toLowerCase() : ''
+    return (
+      !code ||
+      code.includes('unknown') ||
+      code.includes('stale') ||
+      code.includes('not_found') ||
+      code.includes('closed')
+    )
   }
 
   async function deliverToTarget(target, rendered, snippet, mode, options) {
@@ -1653,11 +1797,39 @@ export default async function activate(orca) {
       const args = ['terminal', 'send', '--terminal', target.id, '--text', rendered]
       if (enter) args.push('--enter')
       if (target.envId) args.push('--environment', target.envId)
-      const sendRes = await runOrcaJson(args, 15000)
-      if (!sendRes?.ok) {
-        const errMsg = sendRes?.error?.message || tr('termSendFailed')
+      const termTimeoutMs =
+        typeof options.timeoutMs === 'number' && options.timeoutMs > 0
+          ? Math.min(15000, Math.floor(options.timeoutMs))
+          : 15000
+      let sendRes
+      try {
+        sendRes = await runOrcaJson(args, termTimeoutMs)
+      } catch (err) {
+        const errMsg = err?.message || tr('termSendFailed')
         orca.log(`remote terminal send error: ${errMsg}`)
-        return { ok: false, staleRetryable: true, action: 'send-failed', targetTitle: target.title, message: tr('sendFailed', { msg: errMsg }) }
+        return {
+          ok: false,
+          staleRetryable: false,
+          action: 'send-failed',
+          targetTitle: target.title,
+          message: tr('sendFailed', { msg: errMsg })
+        }
+      }
+      const remoteSendAccepted = sendRes?.result?.send?.accepted
+      if (!sendRes?.ok || remoteSendAccepted === false) {
+        const errMsg =
+          sendRes?.result?.send?.message ||
+          sendRes?.result?.send?.reason ||
+          sendRes?.error?.message ||
+          tr('termSendFailed')
+        orca.log(`remote terminal send error: ${errMsg}`)
+        return {
+          ok: false,
+          staleRetryable: remoteSendAccepted === false ? false : isStaleTargetCliError(sendRes),
+          action: 'send-failed',
+          targetTitle: target.title,
+          message: tr('sendFailed', { msg: errMsg })
+        }
       }
       recordUsageInBackground(snippet.id)
       return {
@@ -1672,8 +1844,9 @@ export default async function activate(orca) {
 
     if (target.kind === 'terminal' && target.sendVia === 'terminal-host') {
       const enter = mode === 'send'
+      let hostRes
       try {
-        await orca.host.call('terminal.sendText', {
+        hostRes = await orca.host.call('terminal.sendText', {
           terminalId: target.id,
           text: rendered,
           enter
@@ -1682,6 +1855,17 @@ export default async function activate(orca) {
         const errMsg = err?.message || tr('termSendFailed')
         orca.log(`local terminal send error: ${errMsg}`)
         return { ok: false, staleRetryable: true, action: 'send-failed', targetTitle: target.title, message: tr('sendFailed', { msg: errMsg }) }
+      }
+      if (hostRes && (hostRes.accepted === false || hostRes.ok === false)) {
+        const errMsg = hostRes.message || hostRes.reason || tr('termSendFailed')
+        orca.log(`local terminal send rejected: ${errMsg}`)
+        return {
+          ok: false,
+          staleRetryable: false,
+          action: 'send-failed',
+          targetTitle: target.title,
+          message: tr('sendFailed', { msg: errMsg })
+        }
       }
       recordUsageInBackground(snippet.id)
       return {
@@ -1725,11 +1909,30 @@ export default async function activate(orca) {
       typeof options.timeoutMs === 'number' && options.timeoutMs > 0
         ? Math.min(AGENT_SEND_TIMEOUT_MS, Math.floor(options.timeoutMs))
         : AGENT_SEND_TIMEOUT_MS
-    const sendRes = await runOrcaJson(args, sendTimeoutMs)
+    let sendRes
+    try {
+      sendRes = await runOrcaJson(args, sendTimeoutMs)
+    } catch (err) {
+      const errMsg = err?.message || tr('chatSendFailed')
+      orca.log(`agent send error: ${errMsg}`)
+      return {
+        ok: false,
+        staleRetryable: false,
+        action: 'send-failed',
+        targetTitle: target.title,
+        message: tr('sendFailed', { msg: errMsg })
+      }
+    }
     if (!sendRes?.ok) {
       const errMsg = sendRes?.error?.message || tr('chatSendFailed')
       orca.log(`agent send error: ${errMsg}`)
-      return { ok: false, staleRetryable: true, action: 'send-failed', targetTitle: target.title, message: tr('sendFailed', { msg: errMsg }) }
+      return {
+        ok: false,
+        staleRetryable: isStaleTargetCliError(sendRes),
+        action: 'send-failed',
+        targetTitle: target.title,
+        message: tr('sendFailed', { msg: errMsg })
+      }
     }
     if (sendRes?.result?.status === 'refused') {
       const reason = sendRes.result.message || sendRes.result.code || tr('sessionRefused')
@@ -1861,7 +2064,11 @@ export default async function activate(orca) {
           finalOk = false
           return res
         }
-        const freshBundle = await listTargets({ forceFresh: true, expectedEpoch: startEpoch })
+        const freshBundle = await listTargets({
+          forceFresh: true,
+          bypassInFlight: true,
+          expectedEpoch: startEpoch
+        })
         const switchedWorkspace = Boolean(
           startEpoch !== workspaceEpoch ||
             (targetBundle.workspace?.id &&
@@ -1872,31 +2079,33 @@ export default async function activate(orca) {
           finalOk = false
           return res
         }
-        try {
-          orca.panels.post('targets.changed', freshBundle)
-        } catch {
-          // Panel closed
-        }
-        const retryPicked = pickTarget(freshBundle)
-        if (retryPicked.needsPick) {
-          return {
-            ok: false,
-            action: 'needs-target-selection',
-            message: tr('multiTabNeedsPick', { count: freshBundle.targets.length })
-          }
-        }
+        postTargetsToPanel(freshBundle, { force: true })
+        // Only auto-retry when the exact same logical session reattached under a new handle.
+        // Never redirect a failed send to a different terminal/chat tab.
+        const reattachedTarget =
+          picked.target.orcaSessionId
+            ? freshBundle.targets.find(
+                (t) =>
+                  t.kind === picked.target.kind &&
+                  t.orcaSessionId === picked.target.orcaSessionId &&
+                  t.key !== picked.target.key
+              ) || null
+            : null
         const retryBudgetMs = remainingSendTimeoutMs()
-        if (retryBudgetMs < 1500) {
-          finalOk = false
-          return res
-        }
-        if (retryPicked.target && retryPicked.target.key !== picked.target.key) {
-          const retryRes = await deliverToTarget(retryPicked.target, rendered, snippet, mode, {
+        if (reattachedTarget && retryBudgetMs >= 1500) {
+          const retryRes = await deliverToTarget(reattachedTarget, rendered, snippet, mode, {
             ...options,
             timeoutMs: retryBudgetMs
           })
           finalOk = Boolean(retryRes?.ok)
           return retryRes
+        }
+        if (!freshBundle.effectiveTargetKey && freshBundle.targets.length > 1) {
+          return {
+            ok: false,
+            action: 'needs-target-selection',
+            message: tr('multiTabNeedsPick', { count: freshBundle.targets.length })
+          }
         }
       }
       finalOk = Boolean(res?.ok)
@@ -2085,6 +2294,8 @@ export default async function activate(orca) {
     workspaceEpoch += 1
     targetListSeq += 1
     lastAppliedTargetSeq = targetListSeq
+    targetFetchSeq += 1
+    latestAppliedFetchSeqByWs.set(wsKey, targetFetchSeq)
     lastActiveWsKey = wsKey
     selectedTargetByWorkspace.delete(wsKey)
     selectedTargetByWorkspace.set(wsKey, chosen.key)
@@ -2217,6 +2428,8 @@ export default async function activate(orca) {
       ctx = null
     }
     const wsKey = ctx?.workspaceId || ctx?.displayName || activeContext?.workspaceId || input?.workspaceId || 'default'
+    targetFetchSeq += 1
+    latestAppliedFetchSeqByWs.set(wsKey, targetFetchSeq)
     lastActiveWsKey = wsKey
     const key = typeof input?.targetKey === 'string' ? input.targetKey : 'auto'
     const ctxForSelect = ctx || activeContext
@@ -2324,73 +2537,181 @@ export default async function activate(orca) {
         const strategy = input.syncStrategy === 'pull' || input.syncStrategy === 'push' ? input.syncStrategy : null
 
         if (!rawPath) {
-          await orca.host.call('settings.set', { key: 'syncFilePath', value: '' })
-          await loadSettings()
-          stopSyncWatcher()
-          syncStatus.active = false
-          syncStatus.filePath = null
-          syncStatus.error = null
-          await syncStatusBar()
-          return {
-            ok: true,
-            settings,
-            state,
-            syncAction: 'disabled',
-            syncStatus: getSyncStatusSnapshot()
-          }
-        }
-
-        const inspected = inspectSyncFile(rawPath)
-        if (inspected.status === 'invalid' || inspected.status === 'error') {
-          return {
-            ok: false,
-            error: inspected.error || 'Sync file read error',
-            filePath: inspected.filePath,
-            settings,
-            state,
-            syncStatus: getSyncStatusSnapshot()
-          }
-        }
-
-        if (inspected.status === 'ok') {
-          const isIdentical = inspected.contentSig === syncContentSignature(state)
-          const isUntouched = detectUntouchedSampleLocale(state) !== null
-          if (!isIdentical && !isUntouched && !strategy) {
+          return enqueueStateWrite(async () => {
+            syncConfigGeneration += 1
+            internalSyncSettingUpdateInFlight = true
+            try {
+              await orca.host.call('settings.set', { key: 'syncFilePath', value: '' })
+              await loadSettings()
+            } finally {
+              internalSyncSettingUpdateInFlight = false
+            }
+            stopSyncWatcher()
+            syncStatus.active = false
+            syncStatus.filePath = null
+            syncStatus.error = null
+            await syncStatusBar()
             return {
               ok: true,
-              needsResolution: true,
-              conflict: {
-                rawPath,
-                filePath: inspected.filePath,
-                fileCount: inspected.state.snippets.length,
-                fileUpdatedAt: inspected.state.updatedAt,
-                localCount: state.snippets.length,
-                localUpdatedAt: state.updatedAt
-              },
+              settings,
+              state,
+              syncAction: 'disabled',
+              syncStatus: getSyncStatusSnapshot()
+            }
+          })
+        }
+
+        return enqueueStateWrite(async () => {
+          const prevSyncPath = settings.syncFilePath
+          const inspected = inspectSyncFile(rawPath)
+          if (inspected.status === 'invalid' || inspected.status === 'error') {
+            return {
+              ok: false,
+              error: inspected.error || 'Sync file read error',
+              filePath: inspected.filePath,
               settings,
               state,
               syncStatus: getSyncStatusSnapshot()
             }
           }
-          await orca.host.call('settings.set', { key: 'syncFilePath', value: rawPath })
-          await loadSettings()
-          let syncAction = 'connected'
-          if (isIdentical) {
-            syncStatus.filePath = inspected.filePath
-            syncStatus.lastSyncedAt = Date.now()
-            syncStatus.error = null
-          } else if (isUntouched || strategy === 'pull') {
-            await persistState(mergeLocalUsage(inspected.state, state), {
-              touchTimestamp: false,
-              skipSyncFile: true
-            })
-            syncStatus.filePath = inspected.filePath
-            syncStatus.lastSyncedAt = Date.now()
-            syncStatus.error = null
-            syncAction = 'pulled'
-          } else {
-            writeSyncFileTracked(settings.syncFilePath, state)
-            syncAction = 'pushed'
+
+          const saveSyncSetting = async (nextVal) => {
+            internalSyncSettingUpdateInFlight = true
+            try {
+              await orca.host.call('settings.set', { key: 'syncFilePath', value: nextVal })
+              await loadSettings()
+            } finally {
+              internalSyncSettingUpdateInFlight = false
+            }
+          }
+
+          if (inspected.status === 'ok') {
+            const isIdentical = inspected.contentSig === syncContentSignature(state)
+            const isUntouched = detectUntouchedSampleLocale(state) !== null
+            if (!isIdentical && !isUntouched && !strategy) {
+              return {
+                ok: true,
+                needsResolution: true,
+                conflict: {
+                  rawPath,
+                  filePath: inspected.filePath,
+                  fileCount: inspected.state.snippets.length,
+                  fileUpdatedAt: inspected.state.updatedAt,
+                  localCount: state.snippets.length,
+                  localUpdatedAt: state.updatedAt
+                },
+                settings,
+                state,
+                syncStatus: getSyncStatusSnapshot()
+              }
+            }
+            let syncAction = 'connected'
+            syncConfigGeneration += 1
+            if (isIdentical) {
+              await saveSyncSetting(rawPath)
+              syncStatus.filePath = inspected.filePath
+              syncStatus.lastSyncedAt = Date.now()
+              syncStatus.error = null
+            } else if (isUntouched || strategy === 'pull') {
+              await saveSyncSetting(rawPath)
+              await persistStateLocked(mergeLocalUsage(inspected.state, state), {
+                touchTimestamp: false,
+                skipSyncFile: true
+              })
+              syncStatus.filePath = inspected.filePath
+              syncStatus.lastSyncedAt = Date.now()
+              syncStatus.error = null
+              syncAction = 'pulled'
+            } else {
+              // Persist setting first so a settings.set failure never overwrites the target file;
+              // re-check file before overwriting and roll back setting on conflict or write failure.
+              await saveSyncSetting(rawPath)
+              const latestBeforePush = inspectSyncFile(rawPath)
+              if (latestBeforePush.status === 'ok' && latestBeforePush.contentSig !== inspected.contentSig) {
+                await saveSyncSetting(prevSyncPath).catch(() => {})
+                return {
+                  ok: true,
+                  needsResolution: true,
+                  conflict: {
+                    rawPath,
+                    filePath: latestBeforePush.filePath,
+                    fileCount: latestBeforePush.state.snippets.length,
+                    fileUpdatedAt: latestBeforePush.state.updatedAt,
+                    localCount: state.snippets.length,
+                    localUpdatedAt: state.updatedAt
+                  },
+                  settings,
+                  state,
+                  syncStatus: getSyncStatusSnapshot()
+                }
+              }
+              try {
+                writeSyncFileTracked(rawPath, state)
+              } catch (err) {
+                const errMsg = err?.message || String(err)
+                orca.log(`syncFile push failed: ${errMsg}`)
+                await saveSyncSetting(prevSyncPath).catch(() => {})
+                return {
+                  ok: false,
+                  error: errMsg,
+                  filePath: inspected.filePath,
+                  settings,
+                  state,
+                  syncStatus: getSyncStatusSnapshot()
+                }
+              }
+              syncAction = 'pushed'
+            }
+            ensureSyncWatcher()
+            await syncStatusBar()
+            return {
+              ok: true,
+              settings,
+              state,
+              syncAction,
+              filePath: inspected.filePath,
+              syncStatus: getSyncStatusSnapshot()
+            }
+          }
+
+          syncConfigGeneration += 1
+          await saveSyncSetting(rawPath)
+          let written
+          try {
+            written = writeSyncFileTracked(rawPath, state, { exclusive: true })
+          } catch (err) {
+            const resolved = resolveSyncPath(rawPath)
+            await saveSyncSetting(prevSyncPath).catch(() => {})
+            if (err?.code === 'EEXIST') {
+              const raced = inspectSyncFile(rawPath)
+              if (raced.status === 'ok') {
+                return {
+                  ok: true,
+                  needsResolution: true,
+                  conflict: {
+                    rawPath,
+                    filePath: raced.filePath,
+                    fileCount: raced.state.snippets.length,
+                    fileUpdatedAt: raced.state.updatedAt,
+                    localCount: state.snippets.length,
+                    localUpdatedAt: state.updatedAt
+                  },
+                  settings,
+                  state,
+                  syncStatus: getSyncStatusSnapshot()
+                }
+              }
+            }
+            const errMsg = err?.message || String(err)
+            orca.log(`syncFile create failed: ${errMsg}`)
+            return {
+              ok: false,
+              error: errMsg,
+              filePath: resolved,
+              settings,
+              state,
+              syncStatus: getSyncStatusSnapshot()
+            }
           }
           ensureSyncWatcher()
           await syncStatusBar()
@@ -2398,25 +2719,11 @@ export default async function activate(orca) {
             ok: true,
             settings,
             state,
-            syncAction,
-            filePath: inspected.filePath,
+            syncAction: 'created',
+            filePath: written.filePath,
             syncStatus: getSyncStatusSnapshot()
           }
-        }
-
-        await orca.host.call('settings.set', { key: 'syncFilePath', value: rawPath })
-        await loadSettings()
-        const written = writeSyncFileTracked(settings.syncFilePath, state)
-        ensureSyncWatcher()
-        await syncStatusBar()
-        return {
-          ok: true,
-          settings,
-          state,
-          syncAction: 'created',
-          filePath: written.filePath,
-          syncStatus: getSyncStatusSnapshot()
-        }
+        })
       }
 
       await orca.host.call('settings.set', { key: input.key, value: input.value })
@@ -2427,72 +2734,98 @@ export default async function activate(orca) {
   })
 
   orca.panels.handle('sync.now', async () => {
-    await loadSettings()
-    if (!settings.syncFilePath) {
-      return { ok: false, message: tr('syncPathNotConfigured'), syncStatus: getSyncStatusSnapshot() }
-    }
-    const inspected = inspectSyncFile(settings.syncFilePath)
-    if (inspected.status === 'invalid' || inspected.status === 'error') {
-      syncStatus.filePath = inspected.filePath
-      syncStatus.error = inspected.error || 'Sync file read error'
+    return enqueueStateWrite(async () => {
+      await loadSettings()
+      if (!settings.syncFilePath) {
+        return { ok: false, message: tr('syncPathNotConfigured'), syncStatus: getSyncStatusSnapshot() }
+      }
+      const inspected = inspectSyncFile(settings.syncFilePath)
+      if (inspected.status === 'invalid' || inspected.status === 'error') {
+        syncStatus.filePath = inspected.filePath
+        syncStatus.error = inspected.error || 'Sync file read error'
+        return {
+          ok: false,
+          message: tr('syncInvalidFile', { msg: syncStatus.error }),
+          syncStatus: getSyncStatusSnapshot()
+        }
+      }
+      if (inspected.status === 'ok') {
+        syncStatus.filePath = inspected.filePath
+        syncStatus.error = null
+        if (inspected.contentSig === syncContentSignature(state)) {
+          syncStatus.lastSyncedAt = Date.now()
+          ensureSyncWatcher()
+          return {
+            ok: true,
+            direction: 'unchanged',
+            message: tr('syncAlreadyUpToDate'),
+            syncStatus: getSyncStatusSnapshot()
+          }
+        }
+        const isUntouched = detectUntouchedSampleLocale(state) !== null
+        if (isUntouched || inspected.state.updatedAt > state.updatedAt) {
+          await persistStateLocked(mergeLocalUsage(inspected.state, state), {
+            touchTimestamp: false,
+            skipSyncFile: true
+          })
+          syncStatus.lastSyncedAt = Date.now()
+          ensureSyncWatcher()
+          return {
+            ok: true,
+            direction: 'pulled',
+            message: tr('syncLoadedFrom', { path: inspected.filePath }),
+            state,
+            syncStatus: getSyncStatusSnapshot()
+          }
+        }
+      }
+      let res
+      try {
+        res = writeSyncFileTracked(settings.syncFilePath, state)
+      } catch (err) {
+        const errMsg = err?.message || String(err)
+        syncStatus.error = errMsg
+        orca.log(`sync.now write failed: ${errMsg}`)
+        return {
+          ok: false,
+          message: tr('syncWriteFailed', { msg: errMsg }),
+          syncStatus: getSyncStatusSnapshot()
+        }
+      }
+      ensureSyncWatcher()
       return {
-        ok: false,
-        message: tr('syncInvalidFile', { msg: syncStatus.error }),
+        ok: true,
+        direction: 'pushed',
+        message: tr('syncSavedTo', { path: res.filePath }),
         syncStatus: getSyncStatusSnapshot()
       }
-    }
-    if (inspected.status === 'ok') {
-      syncStatus.filePath = inspected.filePath
-      syncStatus.error = null
-      if (inspected.contentSig === syncContentSignature(state)) {
-        syncStatus.lastSyncedAt = Date.now()
-        ensureSyncWatcher()
-        return {
-          ok: true,
-          direction: 'unchanged',
-          message: tr('syncAlreadyUpToDate'),
-          syncStatus: getSyncStatusSnapshot()
-        }
-      }
-      const isUntouched = detectUntouchedSampleLocale(state) !== null
-      if (isUntouched || inspected.state.updatedAt > state.updatedAt) {
-        await persistState(mergeLocalUsage(inspected.state, state), {
-          touchTimestamp: false,
-          skipSyncFile: true
-        })
-        syncStatus.lastSyncedAt = Date.now()
-        ensureSyncWatcher()
-        return {
-          ok: true,
-          direction: 'pulled',
-          message: tr('syncLoadedFrom', { path: inspected.filePath }),
-          state,
-          syncStatus: getSyncStatusSnapshot()
-        }
-      }
-    }
-    const res = writeSyncFileTracked(settings.syncFilePath, state)
-    ensureSyncWatcher()
-    return {
-      ok: true,
-      direction: 'pushed',
-      message: tr('syncSavedTo', { path: res.filePath }),
-      syncStatus: getSyncStatusSnapshot()
-    }
+    })
   })
 
   orca.panels.handle('import.json', async (input) => {
     const parsed = typeof input?.raw === 'string' ? JSON.parse(input.raw) : input?.raw
+    const validation = validateImportedStateObject(parsed)
+    if (!validation.ok) {
+      throw Object.assign(new Error(validation.error), { code: 'invalid_params' })
+    }
     const normalized = normalizeState(parsed, uiLocale)
     return persistState(normalized, { touchTimestamp: true })
   })
 
   // Events
-  function scheduleFreshTargetsRefresh(ctxOverride = null, { syncBar = false, epoch = workspaceEpoch } = {}) {
+  function scheduleFreshTargetsRefresh(
+    ctxOverride = null,
+    { syncBar = false, epoch = workspaceEpoch, minStartedAt = 0 } = {}
+  ) {
     const seq = ++targetListSeq
     void (async () => {
       try {
-        const targetBundle = await listTargets({ forceFresh: true, ctxOverride })
+        const targetBundle = await listTargets({
+          forceFresh: true,
+          ctxOverride,
+          expectedEpoch: epoch,
+          minStartedAt
+        })
         if (epoch !== workspaceEpoch || seq <= lastAppliedTargetSeq) return
         lastAppliedTargetSeq = seq
         postTargetsToPanel(targetBundle)
@@ -2518,7 +2851,7 @@ export default async function activate(orca) {
         postTargetsToPanel(instant)
       }
     }
-    scheduleFreshTargetsRefresh(ctx, { syncBar: true, epoch })
+    scheduleFreshTargetsRefresh(ctx, { syncBar: true, epoch, minStartedAt: Date.now() })
   })
 
   orca.events.on('agent.status.changed', (payload) => {
@@ -2529,19 +2862,27 @@ export default async function activate(orca) {
     const now = Date.now()
     if (isNewPane && now - lastLeadingAgentRefreshAt >= 150) {
       lastLeadingAgentRefreshAt = now
-      scheduleFreshTargetsRefresh(null)
+      scheduleFreshTargetsRefresh(null, { minStartedAt: now })
       return
     }
 
     if (agentStatusDebounceTimer) clearTimeout(agentStatusDebounceTimer)
+    const eventTs = now
     agentStatusDebounceTimer = setTimeout(() => {
       agentStatusDebounceTimer = null
-      scheduleFreshTargetsRefresh(null)
+      scheduleFreshTargetsRefresh(null, { minStartedAt: eventTs })
     }, 150)
   })
 
   // Startup initialization
   stopKeybindingsWatch = watchUserKeybindings(() => refreshShortcuts(true))
+  if (typeof orca.settings?.onDidChange === 'function') {
+    stopSettingsWatch = orca.settings.onDidChange(() => {
+      void handleExternalSettingsChange().catch((err) => {
+        orca.log(`settings.onDidChange handler failed: ${err?.message || err}`)
+      })
+    })
+  }
   const initMeta = await resolveActiveWorkspaceMeta()
   if (initMeta?.context) {
     lastActiveWsKey = initMeta.context.workspaceId || initMeta.context.displayName || null
