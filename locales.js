@@ -115,7 +115,6 @@
         '<b>Customize</b>: Open Orca <code>{mod}</code> → <b>Shortcuts → Plugins → Quick Prompts</b> to rebind any shortcut.',
 
       // Targets & Modes
-      autoTarget: 'Auto ([{agent}] {title})',
       autoNoSession: 'Auto (no open session)',
       statusWorking: ' · working',
       statusWaiting: ' · waiting',
@@ -269,6 +268,7 @@
       queuedChat: 'Queued in chat ({title})',
       sentChat: 'Sent to chat ({title})',
       copiedLabel: 'Copied: {label}',
+      copyFailed: 'Failed to copy to clipboard. On Linux, install wl-copy, xclip, or xsel.',
       multiTabNeedsPick: '{count} tabs open — click a tab at the top first.',
       noOpenTargetCopied: 'No open chat or terminal — copied to clipboard.',
       slotEmpty: 'Pinned slot {num} is empty.',
@@ -390,7 +390,6 @@
       helpCustomizeLine:
         '<b>변경 방법</b>: Orca <code>{mod}</code> → <b>단축키 (Shortcuts) → 플러그인 (Plugins)</b>에서 <b>Quick Prompts</b> 항목을 클릭해 원하는 키로 바꿀 수 있습니다.',
 
-      autoTarget: '자동 ([{agent}] {title})',
       autoNoSession: '자동 (열린 세션 없음)',
       statusWorking: ' · 작업중',
       statusWaiting: ' · 대기중',
@@ -540,6 +539,7 @@
       queuedChat: '채팅({title}) 대기열에 추가됨',
       sentChat: '채팅({title})으로 전송됨',
       copiedLabel: '클립보드에 복사됨: {label}',
+      copyFailed: '클립보드 복사에 실패했습니다. Linux에서는 wl-copy, xclip 또는 xsel을 설치해 주세요.',
       multiTabNeedsPick: '열린 탭이 {count}개입니다. 상단에서 보낼 탭을 먼저 클릭하세요.',
       noOpenTargetCopied: '열린 채팅/터미널이 없어 클립보드에 복사했습니다.',
       slotEmpty: '핀 슬롯 {num}이 비어 있습니다.',
@@ -661,7 +661,6 @@
       helpCustomizeLine:
         '<b>変更方法</b>: Orca <code>{mod}</code> → <b>ショートカット → プラグイン → Quick Prompts</b> から変更できます。',
 
-      autoTarget: '自動 ([{agent}] {title})',
       autoNoSession: '自動（開いているセッションなし）',
       statusWorking: ' · 実行中',
       statusWaiting: ' · 待機中',
@@ -811,6 +810,7 @@
       queuedChat: 'チャット（{title}）のキューに追加しました',
       sentChat: 'チャット（{title}）に送信しました',
       copiedLabel: 'コピーしました: {label}',
+      copyFailed: 'クリップボードへのコピーに失敗しました。Linuxでは wl-copy、xclip、または xsel をインストールしてください。',
       multiTabNeedsPick: '{count}個のタブが開いています。上部の送信先タブを先に選択してください。',
       noOpenTargetCopied: '開いているチャットやターミナルがないためクリップボードにコピーしました。',
       slotEmpty: 'ピンスロット {num} は空です。',
@@ -932,7 +932,6 @@
       helpCustomizeLine:
         '<b>自定义</b>: 打开 Orca <code>{mod}</code> → <b>快捷键 → 插件 → Quick Prompts</b> 修改任意快捷键。',
 
-      autoTarget: '自动 ([{agent}] {title})',
       autoNoSession: '自动（无打开的会话）',
       statusWorking: ' · 运行中',
       statusWaiting: ' · 等待中',
@@ -1082,6 +1081,7 @@
       queuedChat: '已加入对话队列 ({title})',
       sentChat: '已发送到对话 ({title})',
       copiedLabel: '已复制: {label}',
+      copyFailed: '复制到剪贴板失败。在 Linux 上请安装 wl-copy、xclip 或 xsel。',
       multiTabNeedsPick: '当前打开了 {count} 个标签页，请先在顶部点击目标标签页。',
       noOpenTargetCopied: '没有打开的对话或终端，已复制到剪贴板。',
       slotEmpty: '置顶槽位 {num} 为空。',
@@ -1203,7 +1203,6 @@
       helpCustomizeLine:
         '<b>自訂</b>: 開啟 Orca <code>{mod}</code> → <b>快捷鍵 → 外掛程式 → Quick Prompts</b> 修改任意快捷鍵。',
 
-      autoTarget: '自動 ([{agent}] {title})',
       autoNoSession: '自動（無開啟的工作階段）',
       statusWorking: ' · 執行中',
       statusWaiting: ' · 等待中',
@@ -1353,6 +1352,7 @@
       queuedChat: '已加入對話佇列 ({title})',
       sentChat: '已傳送至對話 ({title})',
       copiedLabel: '已複製: {label}',
+      copyFailed: '複製到剪貼簿失敗。在 Linux 上請安裝 wl-copy、xclip 或 xsel。',
       multiTabNeedsPick: '目前已開啟 {count} 個分頁，請先在頂部點擊目標分頁。',
       noOpenTargetCopied: '沒有開啟的對話或終端機，已複製到剪貼簿。',
       slotEmpty: '釘選槽位 {num} 為空。',
@@ -1474,7 +1474,6 @@
       helpCustomizeLine:
         '<b>Personalizar</b>: Abre Orca <code>{mod}</code> → <b>Atajos → Plugins → Quick Prompts</b> para cambiar cualquier tecla.',
 
-      autoTarget: 'Auto ([{agent}] {title})',
       autoNoSession: 'Auto (sin sesión abierta)',
       statusWorking: ' · activo',
       statusWaiting: ' · esperando',
@@ -1624,6 +1623,7 @@
       queuedChat: 'Encolado en chat ({title})',
       sentChat: 'Enviado al chat ({title})',
       copiedLabel: 'Copiado: {label}',
+      copyFailed: 'No se pudo copiar al portapapeles. En Linux, instala wl-copy, xclip o xsel.',
       multiTabNeedsPick: '{count} pestañas abiertas — elige una arriba primero.',
       noOpenTargetCopied: 'No hay chat ni terminal abierto — copiado al portapapeles.',
       slotEmpty: 'La ranura fijada {num} está vacía.',
@@ -1745,7 +1745,6 @@
       helpCustomizeLine:
         '<b>Personnaliser</b> : Ouvrez Orca <code>{mod}</code> → <b>Raccourcis → Plugins → Quick Prompts</b> pour modifier les touches.',
 
-      autoTarget: 'Auto ([{agent}] {title})',
       autoNoSession: 'Auto (aucune session ouverte)',
       statusWorking: ' · en cours',
       statusWaiting: ' · en attente',
@@ -1895,6 +1894,7 @@
       queuedChat: 'Mis en file dans le chat ({title})',
       sentChat: 'Envoyé au chat ({title})',
       copiedLabel: 'Copié : {label}',
+      copyFailed: 'Échec de la copie dans le presse-papiers. Sous Linux, installez wl-copy, xclip ou xsel.',
       multiTabNeedsPick: '{count} onglets ouverts — sélectionnez-en un en haut d’abord.',
       noOpenTargetCopied: 'Aucun chat ou terminal ouvert — copié dans le presse-papiers.',
       slotEmpty: 'L’emplacement épinglé {num} est vide.',
@@ -2016,7 +2016,6 @@
       helpCustomizeLine:
         '<b>Anpassen</b>: Öffne Orca <code>{mod}</code> → <b>Kurzbefehle → Plugins → Quick Prompts</b> zum Ändern.',
 
-      autoTarget: 'Auto ([{agent}] {title})',
       autoNoSession: 'Auto (keine offene Sitzung)',
       statusWorking: ' · aktiv',
       statusWaiting: ' · wartet',
@@ -2166,6 +2165,7 @@
       queuedChat: 'In Chat-Warteschlange ({title})',
       sentChat: 'An Chat gesendet ({title})',
       copiedLabel: 'Kopiert: {label}',
+      copyFailed: 'Kopieren in die Zwischenablage fehlgeschlagen. Installiere unter Linux wl-copy, xclip oder xsel.',
       multiTabNeedsPick: '{count} Tabs offen — bitte zuerst oben einen Tab wählen.',
       noOpenTargetCopied: 'Kein Chat oder Terminal offen — in Zwischenablage kopiert.',
       slotEmpty: 'Pin-Slot {num} ist leer.',
@@ -2287,7 +2287,6 @@
       helpCustomizeLine:
         '<b>Personalizar</b>: Abra Orca <code>{mod}</code> → <b>Atalhos → Plugins → Quick Prompts</b> para alterar qualquer tecla.',
 
-      autoTarget: 'Auto ([{agent}] {title})',
       autoNoSession: 'Auto (nenhuma sessão aberta)',
       statusWorking: ' · trabalhando',
       statusWaiting: ' · aguardando',
@@ -2437,6 +2436,7 @@
       queuedChat: 'Na fila do chat ({title})',
       sentChat: 'Enviado ao chat ({title})',
       copiedLabel: 'Copiado: {label}',
+      copyFailed: 'Falha ao copiar para a área de transferência. No Linux, instale wl-copy, xclip ou xsel.',
       multiTabNeedsPick: '{count} abas abertas — selecione uma no topo primeiro.',
       noOpenTargetCopied: 'Nenhum chat ou terminal aberto — copiado para a área de transferência.',
       slotEmpty: 'O slot fixado {num} está vazio.',
@@ -2558,7 +2558,6 @@
       helpCustomizeLine:
         '<b>Настройка</b>: Откройте Orca <code>{mod}</code> → <b>Горячие клавиши → Плагины → Quick Prompts</b>.',
 
-      autoTarget: 'Авто ([{agent}] {title})',
       autoNoSession: 'Авто (нет открытых сессий)',
       statusWorking: ' · работает',
       statusWaiting: ' · ждёт',
@@ -2708,6 +2707,7 @@
       queuedChat: 'В очереди чата ({title})',
       sentChat: 'Отправлено в чат ({title})',
       copiedLabel: 'Скопировано: {label}',
+      copyFailed: 'Не удалось скопировать в буфер обмена. В Linux установите wl-copy, xclip или xsel.',
       multiTabNeedsPick: 'Открыто вкладок: {count} — сначала выберите вкладку сверху.',
       noOpenTargetCopied: 'Нет открытого чата или терминала — скопировано в буфер.',
       slotEmpty: 'Закреплённый слот {num} пуст.',
@@ -2829,7 +2829,6 @@
       helpCustomizeLine:
         '<b>Özelleştir</b>: Orca <code>{mod}</code> → <b>Kısayollar → Eklentiler → Quick Prompts</b> yolundan değiştirebilirsiniz.',
 
-      autoTarget: 'Oto ([{agent}] {title})',
       autoNoSession: 'Oto (açık oturum yok)',
       statusWorking: ' · çalışıyor',
       statusWaiting: ' · bekliyor',
@@ -2979,6 +2978,7 @@
       queuedChat: 'Sohbet sırasına eklendi ({title})',
       sentChat: 'Sohbete gönderildi ({title})',
       copiedLabel: 'Kopyalandı: {label}',
+      copyFailed: 'Panoya kopyalanamadı. Linux üzerinde wl-copy, xclip veya xsel kurun.',
       multiTabNeedsPick: '{count} sekme açık — önce üstten hedef sekmeyi seçin.',
       noOpenTargetCopied: 'Açık sohbet veya terminal yok — panoya kopyalandı.',
       slotEmpty: 'Sabit yuva {num} boş.',

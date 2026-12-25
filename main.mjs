@@ -175,28 +175,33 @@ export default async function activate(orca) {
     ) {
       return { pulled: false }
     }
+    const wasWatching = Boolean(syncStatus.watching)
+    if (!syncFileWatcher) {
+      ensureSyncWatcher()
+    }
+    const watcherChanged = Boolean(syncStatus.watching) !== wasWatching
     const inspected = inspectSyncFile(expectedSyncPath)
     if (inspected.status === 'invalid' || inspected.status === 'error') {
       syncStatus.filePath = inspected.filePath
       syncStatus.error = inspected.error || 'Sync file read error'
-      return { pulled: false, statusError: true }
+      return { pulled: false, statusError: true, watcherChanged }
     }
-    if (inspected.status !== 'ok') return { pulled: false }
+    if (inspected.status !== 'ok') return { pulled: false, watcherChanged }
     syncStatus.filePath = inspected.filePath
     syncStatus.error = null
     if (
       inspected.contentSig === lastSelfSyncSig &&
       Date.now() - lastSelfSyncWriteAt < 2000
     ) {
-      return { pulled: false }
+      return { pulled: false, watcherChanged }
     }
     const localSig = syncContentSignature(state)
     if (inspected.contentSig === localSig) {
-      return { pulled: false }
+      return { pulled: false, watcherChanged }
     }
     const isUntouched = detectUntouchedSampleLocale(state) !== null
     if (!isUntouched && inspected.state.updatedAt < state.updatedAt) {
-      return { pulled: false }
+      return { pulled: false, watcherChanged }
     }
     state = mergeLocalUsage(inspected.state, state)
     syncStatus.lastSyncedAt = Date.now()
@@ -205,7 +210,7 @@ export default async function activate(orca) {
     } catch (err) {
       orca.log(`external sync storage.set failed: ${err?.message || err}`)
     }
-    return { pulled: true, filePath: inspected.filePath }
+    return { pulled: true, filePath: inspected.filePath, watcherChanged }
   }
 
   async function pullExternalSyncFileIfNewer({ notifyPanel = true } = {}) {
@@ -215,7 +220,7 @@ export default async function activate(orca) {
     const applied = await enqueueStateWrite(() =>
       pullExternalSyncFileLocked(expectedSyncPath, startGen)
     )
-    if (applied.statusError) {
+    if (applied.statusError || (!applied.pulled && applied.watcherChanged)) {
       if (notifyPanel) {
         try {
           orca.panels.post('sync.status', { syncStatus: getSyncStatusSnapshot() })
@@ -1397,10 +1402,10 @@ export default async function activate(orca) {
       onMetaResolved({ wsKey, tabsSig: tabsSignature(ctx.tabs) })
     }
     const localTerminalCount = (ctx.terminals || []).length
-    let envId =
-      meta.hostId && meta.hostId.startsWith('runtime:')
-        ? meta.hostId.slice('runtime:'.length)
-        : resolvedEnvByWorkspace.get(wsKey) || null
+    const envFromHostId = Boolean(meta.hostId && meta.hostId.startsWith('runtime:'))
+    let envId = envFromHostId
+      ? meta.hostId.slice('runtime:'.length)
+      : resolvedEnvByWorkspace.get(wsKey) || null
 
     // 1. Native Chat + Agent metadata via Orca CLI (supports local and paired remote hosts)
     const cliAgentTerminals = []
@@ -1433,6 +1438,7 @@ export default async function activate(orca) {
     const hostAgentsPromise = orca.host.call('agents.list').catch(() => null)
     let prefetchedRemoteTermRes = null
     let prefetchedRemoteTermEnvId = null
+    let agentListFailed = false
 
     try {
       let matchedCount = 0
@@ -1464,11 +1470,13 @@ export default async function activate(orca) {
         const [res, termRes] = await Promise.all([agentReq, termReq])
         prefetchedRemoteTermRes = termRes
         prefetchedRemoteTermEnvId = envId
-        if (Array.isArray(res?.result?.agents)) {
+        if (!res || res.ok === false || !Array.isArray(res?.result?.agents)) {
+          agentListFailed = true
+        } else {
           recordAgentSnapshot(res.result.agents, envId)
         }
         matchedCount = collectAgents(res?.result?.agents, envId)
-        if (matchedCount === 0 && !(termRes?.result?.terminals?.length > 0)) {
+        if (!envFromHostId && !agentListFailed && matchedCount === 0 && !(termRes?.result?.terminals?.length > 0)) {
           resolvedEnvByWorkspace.delete(wsKey)
           envId = null
           prefetchedRemoteTermRes = null
@@ -1476,9 +1484,11 @@ export default async function activate(orca) {
         }
       }
 
-      if (matchedCount === 0 && !prefetchedRemoteTermRes) {
+      if (!envFromHostId && matchedCount === 0 && !prefetchedRemoteTermRes) {
         const localRes = await runOrcaJson(['agent', 'list'], 8000)
-        if (Array.isArray(localRes?.result?.agents)) {
+        if (!localRes || localRes.ok === false || !Array.isArray(localRes?.result?.agents)) {
+          agentListFailed = true
+        } else {
           recordAgentSnapshot(localRes.result.agents, null)
         }
         matchedCount = collectAgents(localRes?.result?.agents, null)
@@ -1544,6 +1554,7 @@ export default async function activate(orca) {
         }
       }
     } catch (err) {
+      agentListFailed = true
       orca.log(`orca agent list failed: ${err?.message || err}`)
     }
 
@@ -1642,7 +1653,7 @@ export default async function activate(orca) {
 
     const prevAppliedSeq = latestAppliedFetchSeqByWs.get(wsKey) || 0
     const isLatestForWs = startEpoch === workspaceEpoch && fetchSeq > prevAppliedSeq
-    if (isLatestForWs) {
+    if (isLatestForWs && !agentListFailed) {
       detectAndSelectNewlyOpenedTarget(wsKey, targets, ctx)
     }
 
@@ -1662,9 +1673,10 @@ export default async function activate(orca) {
         hostId: meta.hostId
       },
       targets,
-      ...selection
+      ...selection,
+      agentListFailed
     }
-    if (isLatestForWs) {
+    if (isLatestForWs && !agentListFailed) {
       latestAppliedFetchSeqByWs.set(wsKey, fetchSeq)
       cachedTargetBundleByWorkspace.set(wsKey, {
         bundle,
@@ -1677,7 +1689,7 @@ export default async function activate(orca) {
     return bundle
   }
 
-  async function resolveTargetsFast(preferredTargetKey) {
+  async function resolveTargetsFast(preferredTargetKey, { steerRunningChat = false } = {}) {
     const startEpoch = workspaceEpoch
     let ctx = null
     try {
@@ -1698,17 +1710,15 @@ export default async function activate(orca) {
         ctx.activeAgent &&
         !resolveFocusedTargetKey(ctx.activeAgent, cached.bundle.targets)
     )
-    if (
-      cached &&
-      !tabsChanged &&
-      !activeAgentMissingFromCache &&
-      cached.localTerminalSig === sig &&
-      cached.bundle.targets.length > 0 &&
-      ((preferredTargetKey &&
-        preferredTargetKey !== 'auto' &&
-        cached.bundle.targets.some((t) => t.key === preferredTargetKey)) ||
-        Date.now() - cached.fetchedAt < 30000)
-    ) {
+    const cacheAgeMs = cached ? Date.now() - cached.fetchedAt : Infinity
+    const hasPendingAgentStatus = agentStatusDebounceTimer !== null
+    const needsFreshStateForSteer = Boolean(
+      steerRunningChat &&
+        cached &&
+        cacheAgeMs >= 1500 &&
+        cached.bundle.targets.some((t) => t.kind === 'chat')
+    )
+    const buildCachedFallback = () => {
       const nextTargets = [...cached.bundle.targets]
       sortTargetsStable(wsKey, nextTargets, ctx.tabs)
       const selection = computeTargetSelection(wsKey, nextTargets, ctx)
@@ -1726,8 +1736,35 @@ export default async function activate(orca) {
         usedCache: true
       }
     }
+    if (
+      cached &&
+      !tabsChanged &&
+      !activeAgentMissingFromCache &&
+      !hasPendingAgentStatus &&
+      !needsFreshStateForSteer &&
+      cached.localTerminalSig === sig &&
+      cached.bundle.targets.length > 0 &&
+      cacheAgeMs < 30000
+    ) {
+      return buildCachedFallback()
+    }
+    const freshBundle = await listTargets({
+      forceFresh: hasPendingAgentStatus || needsFreshStateForSteer,
+      ctxOverride: ctx,
+      expectedEpoch: startEpoch
+    })
+    // Never downgrade a chat-bearing workspace to terminal-only targets when `orca agent list` fails transiently.
+    if (
+      freshBundle?.agentListFailed &&
+      cached &&
+      !tabsChanged &&
+      cached.localTerminalSig === sig &&
+      cached.bundle.targets.some((t) => t.kind === 'chat')
+    ) {
+      return buildCachedFallback()
+    }
     return {
-      targetBundle: await listTargets({ ctxOverride: ctx, expectedEpoch: startEpoch }),
+      targetBundle: freshBundle,
       usedCache: false
     }
   }
@@ -1781,7 +1818,15 @@ export default async function activate(orca) {
 
   async function deliverToTarget(target, rendered, snippet, mode, options) {
     if (target.sendVia === 'copy-only') {
-      await writeClipboardText(rendered)
+      const copied = await writeClipboardText(rendered)
+      if (!copied) {
+        return {
+          ok: false,
+          action: 'copy-failed',
+          targetTitle: target.title,
+          message: tr('copyFailed')
+        }
+      }
       recordUsageInBackground(snippet.id)
       const pasteKey = process.platform === 'darwin' ? '⌘V' : 'Ctrl+V'
       return {
@@ -1880,7 +1925,15 @@ export default async function activate(orca) {
 
     // Native Chat via `orca agent send`
     if (mode === 'insert') {
-      await writeClipboardText(rendered)
+      const copied = await writeClipboardText(rendered)
+      if (!copied) {
+        return {
+          ok: false,
+          action: 'copy-failed',
+          targetTitle: target.title,
+          message: tr('copyFailed')
+        }
+      }
       recordUsageInBackground(snippet.id)
       const pasteKey = process.platform === 'darwin' ? '⌘V' : 'Ctrl+V'
       return {
@@ -1969,7 +2022,14 @@ export default async function activate(orca) {
         }
       }
       const rendered = await renderSnippetText(snippet.text, wsMeta)
-      await writeClipboardText(rendered)
+      const copied = await writeClipboardText(rendered)
+      if (!copied) {
+        return {
+          ok: false,
+          action: 'copy-failed',
+          message: tr('copyFailed')
+        }
+      }
       recordUsageInBackground(snippet.id)
       return {
         ok: true,
@@ -2003,8 +2063,14 @@ export default async function activate(orca) {
     const startEpoch = workspaceEpoch
     const sendDeadlineAt = Date.now() + AGENT_SEND_TIMEOUT_MS
     const remainingSendTimeoutMs = () => sendDeadlineAt - Date.now()
+    const effectiveSteer =
+      typeof options.steerRunningChat === 'boolean'
+        ? options.steerRunningChat
+        : settings.steerRunningChat
     try {
-      const { targetBundle, usedCache } = await resolveTargetsFast(options.targetKey)
+      const { targetBundle, usedCache } = await resolveTargetsFast(options.targetKey, {
+        steerRunningChat: effectiveSteer
+      })
       const rendered = await renderSnippetText(snippet.text, targetBundle.workspace)
 
       const pickTarget = (bundle) => {
@@ -2034,11 +2100,27 @@ export default async function activate(orca) {
       }
 
       if (!picked.target) {
-        await writeClipboardText(rendered)
+        const copied = await writeClipboardText(rendered)
         return {
           ok: false,
-          action: 'copied-fallback',
-          message: tr('noOpenTargetCopied')
+          action: copied ? 'copied-fallback' : 'copy-failed',
+          message: copied ? tr('noOpenTargetCopied') : tr('copyFailed')
+        }
+      }
+
+      // If `orca agent list` failed, never auto-route a prompt into an unselected terminal.
+      if (
+        !usedCache &&
+        targetBundle.agentListFailed &&
+        picked.target.kind === 'terminal' &&
+        targetBundle.selectedTargetKey === 'auto' &&
+        targetBundle.focusedTargetKey !== picked.target.key
+      ) {
+        return {
+          ok: false,
+          action: 'send-failed',
+          targetTitle: picked.target.title,
+          message: tr('sendFailed', { msg: tr('chatSendFailed') })
         }
       }
 
@@ -2480,6 +2562,8 @@ export default async function activate(orca) {
       ctx = null
     }
     const wsKey = ctx?.workspaceId || ctx?.displayName || activeContext?.workspaceId || input?.workspaceId || 'default'
+    targetFetchSeq += 1
+    latestAppliedFetchSeqByWs.set(wsKey, targetFetchSeq)
     const prevMap = seenTargetOrderByWorkspace.get(wsKey)
     const nextMap = new Map()
     for (const k of orderedKeys) {
@@ -2726,9 +2810,17 @@ export default async function activate(orca) {
         })
       }
 
-      await orca.host.call('settings.set', { key: input.key, value: input.value })
-      await loadSettings()
-      await syncStatusBar()
+      return enqueueStateWrite(async () => {
+        internalSyncSettingUpdateInFlight = true
+        try {
+          await orca.host.call('settings.set', { key: input.key, value: input.value })
+          await loadSettings()
+        } finally {
+          internalSyncSettingUpdateInFlight = false
+        }
+        await syncStatusBar()
+        return { ok: true, settings, state, syncStatus: getSyncStatusSnapshot() }
+      })
     }
     return { ok: true, settings, state, syncStatus: getSyncStatusSnapshot() }
   })

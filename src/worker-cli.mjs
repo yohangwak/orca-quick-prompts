@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { accessSync, constants } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -124,7 +124,16 @@ export async function findOrcaBin() {
   for (const binName of pathNames) {
     try {
       const { stdout } = await runExecFile(lookup, [binName], { timeoutMs: 3000 })
-      const first = stdout.trim().split(/\r?\n/)[0]
+      const lines = stdout
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+      const ordered =
+        process.platform === 'win32'
+          ? [...lines.filter((p) => /\.exe$/i.test(p)), ...lines.filter((p) => !/\.(cmd|bat|exe)$/i.test(p))]
+          : lines
+      const first = ordered[0]
       if (first && isExecutable(first)) {
         cachedOrcaBin = first
         return first
@@ -213,6 +222,41 @@ export async function runOrca(args, timeoutMs = 10000) {
   }
 }
 
+function runClipboardWrite(bin, args, text, timeoutMs = 2500) {
+  return new Promise((resolve, reject) => {
+    // Ignore stdout/stderr so background clipboard owners like xclip/wl-copy do not hold pipes open until timeout.
+    const child = spawn(bin, args, {
+      stdio: ['pipe', 'ignore', 'ignore'],
+      windowsHide: true
+    })
+    let settled = false
+    const done = (fn, val) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      fn(val)
+    }
+    const timer = setTimeout(() => {
+      try {
+        child.kill()
+      } catch {
+        // Ignore kill failure
+      }
+      done(reject, Object.assign(new Error(`${bin} timed out`), { code: 'ETIMEDOUT' }))
+    }, timeoutMs)
+
+    child.on('error', (err) => done(reject, err))
+    child.on('exit', (code) => {
+      if (code === 0) done(resolve, true)
+      else done(reject, new Error(`${bin} exited with code ${code}`))
+    })
+    if (child.stdin) {
+      child.stdin.on('error', () => {})
+      child.stdin.end(text)
+    }
+  })
+}
+
 export async function readClipboardText() {
   try {
     if (process.platform === 'darwin') {
@@ -225,7 +269,7 @@ export async function readClipboardText() {
         [
           '-NoProfile',
           '-Command',
-          '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); Get-Clipboard -Raw'
+          '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $v = Get-Clipboard -Raw; if ($null -ne $v) { [Console]::Out.Write($v) }'
         ],
         { timeoutMs: 4000 }
       )
@@ -250,21 +294,26 @@ export async function readClipboardText() {
 }
 
 export async function writeClipboardText(text) {
-  if (process.platform === 'darwin') {
-    await runExecFile('pbcopy', [], { stdin: text, timeoutMs: 3000 })
-    return true
-  }
-  if (process.platform === 'win32') {
-    await runExecFile(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-Command',
-        '[Console]::InputEncoding = [Text.UTF8Encoding]::new($false); $text = [Console]::In.ReadToEnd(); Set-Clipboard -Value $text'
-      ],
-      { stdin: text, timeoutMs: 4000 }
-    )
-    return true
+  const safeText = typeof text === 'string' ? text : String(text ?? '')
+  try {
+    if (process.platform === 'darwin') {
+      await runExecFile('pbcopy', [], { stdin: safeText, timeoutMs: 3000 })
+      return true
+    }
+    if (process.platform === 'win32') {
+      await runExecFile(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-Command',
+          '[Console]::InputEncoding = [Text.UTF8Encoding]::new($false); $text = [Console]::In.ReadToEnd(); if ($text.Length -eq 0) { Set-Clipboard -Value $null } else { Set-Clipboard -Value $text }'
+        ],
+        { stdin: safeText, timeoutMs: 4000 }
+      )
+      return true
+    }
+  } catch {
+    return false
   }
   for (const [bin, args] of [
     ['wl-copy', []],
@@ -272,7 +321,7 @@ export async function writeClipboardText(text) {
     ['xsel', ['--clipboard', '--input']]
   ]) {
     try {
-      await runExecFile(bin, args, { stdin: text, timeoutMs: 2500 })
+      await runClipboardWrite(bin, args, safeText, 2500)
       return true
     } catch {
       continue

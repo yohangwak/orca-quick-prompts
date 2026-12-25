@@ -734,17 +734,39 @@
       })
   }
 
-  async function saveState(nextState) {
-    try {
-      const res = await req('state.save', { state: nextState })
-      if (res?.state) state = res.state
-      if (res?.settings) settings = res.settings
-      if (res?.syncResult?.error) {
-        showToast(tr('syncWriteFailed', { msg: res.syncResult.error }), true)
+  let saveStateQueue = Promise.resolve()
+  let pendingSaveCount = 0
+  let lastCommittedState = state
+
+  async function saveState(nextStateOrUpdater) {
+    const nextState =
+      typeof nextStateOrUpdater === 'function' ? nextStateOrUpdater(state) : nextStateOrUpdater
+    state = nextState
+    pendingSaveCount += 1
+    const run = saveStateQueue.then(async () => {
+      try {
+        const res = await req('state.save', { state: nextState })
+        if (res?.state) lastCommittedState = res.state
+        if (res?.settings) settings = res.settings
+        if (res?.syncResult?.error) {
+          showToast(tr('syncWriteFailed', { msg: res.syncResult.error }), true)
+        }
+        return { ok: true, res }
+      } catch (err) {
+        showToast(tr('saveFailed', { msg: err?.message || err }), true)
+        return { ok: false, err }
+      }
+    })
+    saveStateQueue = run.catch(() => {})
+    const outcome = await run
+    pendingSaveCount = Math.max(0, pendingSaveCount - 1)
+    if (pendingSaveCount === 0) {
+      if (outcome.ok && outcome.res?.state) {
+        state = outcome.res.state
+      } else if (!outcome.ok && lastCommittedState) {
+        state = lastCommittedState
       }
       render()
-    } catch (err) {
-      showToast(tr('saveFailed', { msg: err?.message || err }), true)
     }
   }
 
@@ -774,7 +796,49 @@
       const insertIdx = position === 'after' ? newTargetIdx + 1 : newTargetIdx
       const reordered = [...without.slice(0, insertIdx), activePinned[draggedIdx], ...without.slice(insertIdx)]
       const nextSlotById = new Map()
-      reordered.forEach((s, idx) => nextSlotById.set(s.id, usedSlotNums[idx]))
+      const nextGlobalSlots = new Set()
+      reordered.forEach((s, idx) => {
+        const slotNum = usedSlotNums[idx]
+        nextSlotById.set(s.id, slotNum)
+        if (s.scope !== 'project') nextGlobalSlots.add(slotNum)
+      })
+      // Keep non-visible other-project pins intact when a global snippet moves into a slot they also use.
+      const projName = workspace?.projectName || null
+      const otherProjPinned = state.snippets.filter(
+        (s) => s && s.pinned && s.scope === 'project' && s.projectName && s.projectName !== projName
+      )
+      const otherProjGroups = new Map()
+      for (const s of otherProjPinned) {
+        const list = otherProjGroups.get(s.projectName) || []
+        list.push(s)
+        otherProjGroups.set(s.projectName, list)
+      }
+      for (const group of otherProjGroups.values()) {
+        const usedInProj = new Set(nextGlobalSlots)
+        const displaced = []
+        for (const s of group) {
+          if (Number.isInteger(s.pinSlot) && !nextGlobalSlots.has(s.pinSlot) && !usedInProj.has(s.pinSlot)) {
+            usedInProj.add(s.pinSlot)
+          } else {
+            displaced.push(s)
+          }
+        }
+        for (const s of displaced) {
+          let freeSlot = null
+          for (let slot = 1; slot <= MAX_PINNED; slot++) {
+            if (!usedInProj.has(slot)) {
+              freeSlot = slot
+              break
+            }
+          }
+          if (freeSlot === null) {
+            showToast(tr('maxPinsToast', { max: MAX_PINNED }), true)
+            return
+          }
+          usedInProj.add(freeSlot)
+          nextSlotById.set(s.id, freeSlot)
+        }
+      }
       const nextSnippets = state.snippets.map((s) =>
         nextSlotById.has(s.id) ? { ...s, pinSlot: nextSlotById.get(s.id) } : s
       )
@@ -2153,7 +2217,10 @@
       renderFolderChips(existing.id)
       return
     }
-    const created = { id: `f-${Date.now().toString(36)}`, name }
+    const created = {
+      id: `f-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      name
+    }
     const nextFolders = [...state.folders, created]
     els.inlineFolderInput.value = ''
     els.inlineFolderBar?.classList.add('hidden')
@@ -2734,14 +2801,18 @@
         row.draggable = false
       })
       input.addEventListener('change', async () => {
-        const nextName = input.value.trim()
+        const currentName = state.folders.find((f) => f.id === folder.id)?.name ?? folder.name
+        const nextName = input.value.trim().slice(0, 40)
         if (!nextName) {
-          input.value = folder.name
+          input.value = currentName
           return
         }
+        if (nextName === currentName) return
         const nextFolders = state.folders.map((f) => (f.id === folder.id ? { ...f, name: nextName } : f))
         await saveState({ ...state, folders: nextFolders })
-        renderFolderManager()
+        if (!els.folderManagerList.contains(document.activeElement)) {
+          renderFolderManager()
+        }
       })
 
       const orderBtns = document.createElement('div')
@@ -2955,6 +3026,11 @@
       e.preventDefault()
       e.stopPropagation()
       void handleAddCustomEmoji()
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      els.customEmojiBar?.classList.add('hidden')
+      renderEmojiPresets()
     }
   })
   els.addCustomEmojiBtn?.addEventListener('click', () => void handleAddCustomEmoji())
@@ -2985,6 +3061,11 @@
       e.preventDefault()
       e.stopPropagation()
       void handleAddCustomColor()
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      els.customColorBar?.classList.add('hidden')
+      renderToneSwatches()
     }
   })
   els.addCustomColorBtn?.addEventListener('click', () => void handleAddCustomColor())
@@ -3002,8 +3083,11 @@
     })
   })
 
+  let snippetFormSubmitting = false
+
   els.snippetForm.addEventListener('submit', async (e) => {
     e.preventDefault()
+    if (snippetFormSubmitting) return
     const id = els.fSnippetId.value.trim()
     const label = els.fLabel.value.trim()
     const text = els.fText.value
@@ -3095,9 +3179,16 @@
           )
         : baseSnippets
 
-    await saveState({ ...state, snippets: nextSnippets })
-    closeSnippetModal()
-    showToast(existing ? tr('snippetUpdated') : tr('snippetAdded'))
+    snippetFormSubmitting = true
+    if (els.saveSnippetBtn) els.saveSnippetBtn.disabled = true
+    try {
+      await saveState({ ...state, snippets: nextSnippets })
+      closeSnippetModal()
+      showToast(existing ? tr('snippetUpdated') : tr('snippetAdded'))
+    } finally {
+      snippetFormSubmitting = false
+      if (els.saveSnippetBtn) els.saveSnippetBtn.disabled = false
+    }
   })
 
   els.deleteSnippetBtn.addEventListener('click', async () => {
@@ -3154,12 +3245,10 @@
       if (res?.settings) settings = res.settings
       const tData = await req('targets.list').catch(() => null)
       if (tData) {
-        workspace = tData.workspace
-        targets = tData.targets || []
-        selectedTargetKey = tData.selectedTargetKey || 'auto'
-        effectiveTargetKey = tData.effectiveTargetKey || null
+        applyTargetsBundle(tData)
+      } else {
+        renderTargets()
       }
-      renderTargets()
       showToast(next ? tr('autoMultiTabOn') : tr('autoMultiTabOff'))
     } catch (err) {
       showToast(tr('updateFailed', { msg: err?.message || err }), true)
@@ -3201,9 +3290,18 @@
   })
 
   els.addFolderBtn.addEventListener('click', async () => {
-    const name = els.newFolderName.value.trim()
+    const name = els.newFolderName.value.trim().slice(0, 40)
     if (!name) return
-    const nextFolders = [...state.folders, { id: `f-${Date.now().toString(36)}`, name }]
+    const existing = state.folders.find((f) => f.name.trim().toLowerCase() === name.toLowerCase())
+    if (existing) {
+      els.newFolderName.value = ''
+      els.newFolderName.focus()
+      return
+    }
+    const nextFolders = [
+      ...state.folders,
+      { id: `f-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`, name }
+    ]
     els.newFolderName.value = ''
     await saveState({ ...state, folders: nextFolders })
     renderFolderManager()
@@ -3710,10 +3808,18 @@
   if (window.orca.plugin?.on) {
     window.orca.plugin.on('state.changed', (payload) => {
       const prevSmartSig = getSmartTopOrderSig(state)
-      if (payload?.state) state = payload.state
       if (payload?.settings) settings = payload.settings
       if (payload?.syncStatus) syncStatus = payload.syncStatus
       renderSyncUi()
+
+      if (payload?.state) {
+        lastCommittedState = payload.state
+        if (pendingSaveCount === 0 || payload?.syncedFromExternal) {
+          state = payload.state
+        } else {
+          return
+        }
+      }
 
       if (payload?.usageOnly) {
         if (state.ui?.smartTop) {
@@ -3817,7 +3923,10 @@
       tr = i18nApi.createTranslator(currentLocale)
       applyStaticI18n()
       const data = await req('state.get', { locale: liveLocale })
-      if (data?.state) state = data.state
+      if (data?.state) {
+        state = data.state
+        lastCommittedState = data.state
+      }
       if (data?.settings) settings = data.settings
       if (data?.shortcuts) shortcuts = data.shortcuts
       if (data?.syncStatus) syncStatus = data.syncStatus
