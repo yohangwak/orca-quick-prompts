@@ -1816,7 +1816,7 @@ export default async function activate(orca) {
     return bundle
   }
 
-  async function resolveTargetsFast(preferredTargetKey, { steerRunningChat = false } = {}) {
+  async function resolveTargetsFast(preferredTargetKey) {
     const startEpoch = workspaceEpoch
     let ctx = null
     try {
@@ -1839,12 +1839,6 @@ export default async function activate(orca) {
     )
     const cacheAgeMs = cached ? Date.now() - cached.fetchedAt : Infinity
     const hasPendingAgentStatus = agentStatusDebounceTimer !== null
-    const needsFreshStateForSteer = Boolean(
-      steerRunningChat &&
-        cached &&
-        cacheAgeMs >= 1500 &&
-        cached.bundle.targets.some((t) => t.kind === 'chat')
-    )
     const buildCachedFallback = () => {
       const nextTargets = [...cached.bundle.targets]
       sortTargetsStable(wsKey, nextTargets, ctx.tabs)
@@ -1868,7 +1862,6 @@ export default async function activate(orca) {
       !tabsChanged &&
       !activeAgentMissingFromCache &&
       !hasPendingAgentStatus &&
-      !needsFreshStateForSteer &&
       cached.localTerminalSig === sig &&
       cached.bundle.targets.length > 0 &&
       cacheAgeMs < 30000
@@ -1876,7 +1869,7 @@ export default async function activate(orca) {
       return buildCachedFallback()
     }
     const freshBundle = await listTargets({
-      forceFresh: hasPendingAgentStatus || needsFreshStateForSteer,
+      forceFresh: hasPendingAgentStatus,
       ctxOverride: ctx,
       expectedEpoch: startEpoch
     })
@@ -1950,7 +1943,27 @@ export default async function activate(orca) {
     const msg = String(
       sendRes?.error?.message || sendRes?.result?.send?.message || err?.message || ''
     ).toLowerCase()
-    return code.includes('agent_prompt_blocked') || msg.includes('agent_prompt_blocked')
+    return (
+      code === 'permission' ||
+      code === 'approval-unseen' ||
+      code.includes('agent_prompt_blocked') ||
+      msg.includes('agent_prompt_blocked') ||
+      msg.includes('terminal_guard_permission') ||
+      msg.includes('terminal_guard_approval_unseen')
+    )
+  }
+
+  function matchChatClearRefusal(rendered, sendRes, err) {
+    const m = typeof rendered === 'string' ? rendered.trim().match(/^\/(clear|new)$/i) : null
+    if (!m) return null
+    const cmd = m[0].toLowerCase()
+    const msg = String(
+      sendRes?.error?.message || sendRes?.result?.message || err?.message || ''
+    ).toLowerCase()
+    if (msg.includes(`can't run ${cmd}`) || msg.includes('clear the conversation')) {
+      return cmd
+    }
+    return null
   }
 
   async function deliverToTarget(target, rendered, snippet, mode, options) {
@@ -2099,6 +2112,10 @@ export default async function activate(orca) {
         }
       }
       recordUsageInBackground(snippet.id)
+      if (!enter) {
+        // Return focus from the sidebar panel so the user can keep typing right after inserting.
+        void orca.host.call('terminal.focus', { terminalId: target.id }).catch(() => {})
+      }
       return {
         ok: true,
         action: enter ? 'sent-terminal' : 'inserted-terminal',
@@ -2135,9 +2152,11 @@ export default async function activate(orca) {
       typeof options.steerRunningChat === 'boolean'
         ? options.steerRunningChat
         : settings.steerRunningChat
-    const isBareCompact = /^\/compact[ \t\r\n]*$/i.test(rendered)
-    // Orca treats `--now` + `/compact` as plain steered text instead of compaction (#61703)
-    if (steer && target.state === 'working' && !isBareCompact) {
+    const isBareCompact = /^\/compact\s*$/i.test(rendered)
+    const isAwaitingUser =
+      target.state === 'blocked' || target.state === 'waiting' || target.state === 'permission'
+    // Orca handles `--now` safely on both idle and working chats; omit for bare `/compact` (#61703) or pending prompts.
+    if (steer && !isBareCompact && !isAwaitingUser) {
       args.push('--now')
     }
     if (target.envId) {
@@ -2152,36 +2171,50 @@ export default async function activate(orca) {
     try {
       sendRes = await runOrcaJson(args, sendTimeoutMs)
     } catch (err) {
-      const errMsg = err?.message || tr('chatSendFailed')
-      orca.log(`agent send error: ${errMsg}`)
+      const clearCmd = matchChatClearRefusal(rendered, null, err)
+      const errMsg = clearCmd
+        ? tr('chatClearUnsupported', { cmd: clearCmd })
+        : err?.message || tr('chatSendFailed')
+      orca.log(`agent send error: ${err?.message || err}`)
       return {
         ok: false,
         staleRetryable: false,
-        action: 'send-failed',
+        action: clearCmd ? 'send-refused' : 'send-failed',
         targetTitle: target.title,
-        message: tr('sendFailed', { msg: errMsg })
+        message: clearCmd ? errMsg : tr('sendFailed', { msg: errMsg })
       }
     }
     if (!sendRes?.ok) {
-      const errMsg = sendRes?.error?.message || tr('chatSendFailed')
-      orca.log(`agent send error: ${errMsg}`)
+      const clearCmd = matchChatClearRefusal(rendered, sendRes, null)
+      const errMsg = clearCmd
+        ? tr('chatClearUnsupported', { cmd: clearCmd })
+        : sendRes?.error?.message || tr('chatSendFailed')
+      orca.log(`agent send error: ${sendRes?.error?.message || errMsg}`)
       return {
         ok: false,
-        staleRetryable: isStaleTargetCliError(sendRes),
-        action: 'send-failed',
+        staleRetryable: clearCmd ? false : isStaleTargetCliError(sendRes),
+        action: clearCmd ? 'send-refused' : 'send-failed',
         targetTitle: target.title,
-        message: tr('sendFailed', { msg: errMsg })
+        message: clearCmd ? errMsg : tr('sendFailed', { msg: errMsg })
       }
     }
     if (sendRes?.result?.status === 'refused') {
-      const reason = sendRes.result.message || sendRes.result.code || tr('sessionRefused')
+      const clearCmd = matchChatClearRefusal(rendered, sendRes, null)
+      const reason = clearCmd
+        ? tr('chatClearUnsupported', { cmd: clearCmd })
+        : sendRes.result.message || sendRes.result.code || tr('sessionRefused')
       orca.log(`agent send refused: ${reason}`)
-      return { ok: false, action: 'send-refused', targetTitle: target.title, message: tr('refusedMsg', { msg: reason }) }
+      return {
+        ok: false,
+        action: 'send-refused',
+        targetTitle: target.title,
+        message: clearCmd ? reason : tr('refusedMsg', { msg: reason })
+      }
     }
 
     recordUsageInBackground(snippet.id)
-    const receiptState = sendRes?.result?.receipt?.state
-    const queued = receiptState === 'admitted_queued'
+    const receiptDelivery = sendRes?.result?.receipt?.delivery ?? sendRes?.result?.receipt?.state
+    const queued = receiptDelivery === 'admitted_queued' && !args.includes('--now')
     return {
       ok: true,
       action: queued ? 'queued-chat' : 'sent-chat',
@@ -2249,14 +2282,8 @@ export default async function activate(orca) {
     const startEpoch = workspaceEpoch
     const sendDeadlineAt = Date.now() + AGENT_SEND_TIMEOUT_MS
     const remainingSendTimeoutMs = () => sendDeadlineAt - Date.now()
-    const effectiveSteer =
-      typeof options.steerRunningChat === 'boolean'
-        ? options.steerRunningChat
-        : settings.steerRunningChat
     try {
-      const { targetBundle, usedCache } = await resolveTargetsFast(options.targetKey, {
-        steerRunningChat: effectiveSteer
-      })
+      const { targetBundle, usedCache } = await resolveTargetsFast(options.targetKey)
       const rendered = await renderSnippetText(snippet.text, targetBundle.workspace)
 
       const pickTarget = (bundle) => {

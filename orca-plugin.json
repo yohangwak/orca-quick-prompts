@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "quick-prompts",
   "name": "Quick Prompts",
-  "version": "1.0.15",
+  "version": "1.0.16",
   "description": "Save reusable prompt snippets, slash commands, and terminal templates—send to Chat or terminals in one click or shortcuts. Keep pinned favorites as sidebar or status bar text buttons with hotkeys, macros, clipboard variables, folders, steer, and JSON sync.",
   "author": {
     "name": "Yohan Gwak",

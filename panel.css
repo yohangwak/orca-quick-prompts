@@ -352,6 +352,27 @@ body {
   text-overflow: ellipsis;
 }
 
+.target-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.target-chip-dot.working {
+  background: var(--info-fg-strong);
+  animation: targetDotPulse 1.6s ease-in-out infinite;
+}
+
+.target-chip-dot.waiting {
+  background: var(--warn-fg-strong);
+}
+
+@keyframes targetDotPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
 .target-chip:hover {
   background: var(--accent);
   color: var(--fg);

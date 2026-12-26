@@ -1028,7 +1028,7 @@
           const st =
             effective.state === 'working'
               ? tr('statusWorking')
-              : effective.state === 'blocked' || effective.state === 'waiting'
+              : effective.state === 'blocked' || effective.state === 'waiting' || effective.state === 'permission'
                 ? tr('statusWaiting')
                 : ''
           const text = `${agentTag(effective)} · ${effective.title}${st}`
@@ -1112,10 +1112,23 @@
         lbl.className = 'target-chip-label'
         lbl.textContent = `${agentTag(item)} · ${item.title}`
         btn.append(num, createAgentIconEl(item), lbl)
+        const itemStateText =
+          item.state === 'working'
+            ? tr('statusWorking')
+            : item.state === 'blocked' || item.state === 'waiting' || item.state === 'permission'
+              ? tr('statusWaiting')
+              : ''
+        if (itemStateText) {
+          const dot = document.createElement('span')
+          dot.className = `target-chip-dot ${item.state === 'working' ? 'working' : 'waiting'}`
+          dot.setAttribute('aria-hidden', 'true')
+          btn.appendChild(dot)
+        }
         const targetShortcutDisplay = shortcuts?.targetSlots?.[idx]?.display || ''
+        const titleWithState = `${item.title}${itemStateText}`
         const baseTitle = isExplicitSelected
-          ? tr('targetChipTitleSelected', { agent: agentTag(item), title: item.title })
-          : tr('targetChipTitle', { agent: agentTag(item), title: item.title })
+          ? tr('targetChipTitleSelected', { agent: agentTag(item), title: titleWithState })
+          : tr('targetChipTitle', { agent: agentTag(item), title: titleWithState })
         btn.title = targetShortcutDisplay ? `${baseTitle} (${targetShortcutDisplay})` : baseTitle
         btn.addEventListener('dragstart', (e) => {
           draggingTargetKey = item.key
