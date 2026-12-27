@@ -1321,7 +1321,8 @@
         res.action === 'copied' ||
         res.action === 'copied-for-chat' ||
         res.action === 'copied-for-shell-multiline' ||
-        res.action === 'already-sending'
+        res.action === 'already-sending' ||
+        res.action === 'recently-sent'
       ) {
         showToast(res?.message || tr('execFailed'), !res?.ok)
       }
@@ -3930,7 +3931,8 @@
         payload.action === 'copied-for-chat' ||
         payload.action === 'copied-for-shell-multiline' ||
         payload.action === 'target-selected' ||
-        payload.action === 'already-sending'
+        payload.action === 'already-sending' ||
+        payload.action === 'recently-sent'
       ) {
         showToast(payload.message, !payload.ok)
       }

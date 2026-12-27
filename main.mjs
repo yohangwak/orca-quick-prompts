@@ -97,6 +97,9 @@ export default async function activate(orca) {
   const knownAgentPaneKeys = new Set()
   const pendingStatusBarConfirm = new Map() // slotIndex -> { snippetId, timer }
   const inFlightSends = new Map() // snippetId -> { startedAt, label }
+  const recentSends = new Map() // "<snippetId>\0<targetKey>" -> sentAt
+  const DUPLICATE_SEND_COOLDOWN_MS = 1000
+  const SENT_ACTIONS_WITH_COOLDOWN = new Set(['sent-chat', 'queued-chat', 'sent-terminal'])
   const lastStatusBarSlotJson = new Map()
   let cachedWorkspaceList = null // { workspaces, fetchedAt }
   let cachedLocalAgentsSnapshot = null // { agents, fetchedAt }
@@ -321,6 +324,7 @@ export default async function activate(orca) {
     }
     pendingStatusBarConfirm.clear()
     inFlightSends.clear()
+    recentSends.clear()
     if (agentStatusDebounceTimer) {
       clearTimeout(agentStatusDebounceTimer)
       agentStatusDebounceTimer = null
@@ -2225,6 +2229,25 @@ export default async function activate(orca) {
     }
   }
 
+  function isRecentlySent(snippetId, targetKey, now = Date.now()) {
+    const key = `${snippetId}\0${targetKey}`
+    const sentAt = recentSends.get(key)
+    if (!sentAt) return false
+    if (now - sentAt < DUPLICATE_SEND_COOLDOWN_MS) return true
+    recentSends.delete(key)
+    return false
+  }
+
+  function recordRecentSend(snippetId, targetKey) {
+    const now = Date.now()
+    recentSends.set(`${snippetId}\0${targetKey}`, now)
+    if (recentSends.size > 32) {
+      for (const [key, at] of recentSends.entries()) {
+        if (now - at >= DUPLICATE_SEND_COOLDOWN_MS) recentSends.delete(key)
+      }
+    }
+  }
+
   async function executeSnippet(snippet, options = {}) {
     let mode = options.modeOverride || snippet.mode || 'send'
     if (!options.modeOverride && settings.composeOnlyMode && mode === 'send') {
@@ -2266,7 +2289,8 @@ export default async function activate(orca) {
       }
     }
 
-    inFlightSends.set(snippet.id, { startedAt: Date.now(), label: snippet.label })
+    const invokedAt = Date.now()
+    inFlightSends.set(snippet.id, { startedAt: invokedAt, label: snippet.label })
     void syncStatusBar()
     try {
       orca.panels.post('action.sending', {
@@ -2318,6 +2342,16 @@ export default async function activate(orca) {
           ok: false,
           action: copied ? 'copied-fallback' : 'copy-failed',
           message: copied ? tr('noOpenTargetCopied') : tr('copyFailed')
+        }
+      }
+
+      if (mode === 'send' && isRecentlySent(snippet.id, picked.target.key, invokedAt)) {
+        return {
+          ok: true,
+          action: 'recently-sent',
+          duplicateSkipped: true,
+          targetTitle: picked.target.title,
+          message: tr('recentlySent', { label: snippet.label })
         }
       }
 
@@ -2393,6 +2427,10 @@ export default async function activate(orca) {
             timeoutMs: retryBudgetMs
           })
           finalOk = Boolean(retryRes?.ok)
+          if (finalOk && SENT_ACTIONS_WITH_COOLDOWN.has(retryRes.action)) {
+            recordRecentSend(snippet.id, picked.target.key)
+            recordRecentSend(snippet.id, reattachedTarget.key)
+          }
           return retryRes
         }
         if (!freshBundle.effectiveTargetKey && freshBundle.targets.length > 1) {
@@ -2404,6 +2442,9 @@ export default async function activate(orca) {
         }
       }
       finalOk = Boolean(res?.ok)
+      if (finalOk && SENT_ACTIONS_WITH_COOLDOWN.has(res.action)) {
+        recordRecentSend(snippet.id, picked.target.key)
+      }
       return res
     } finally {
       inFlightSends.delete(snippet.id)
@@ -2482,7 +2523,9 @@ export default async function activate(orca) {
           res.action === 'copied-for-shell-multiline' ||
           res.action === 'copied')
       const shouldNotifyHiddenAlreadySending =
-        res.action === 'already-sending' && !panelVisible && settings.showStatusBarPins === false
+        (res.action === 'already-sending' || res.action === 'recently-sent') &&
+        !panelVisible &&
+        settings.showStatusBarPins === false
       if (!res.ok || shouldNotifyHiddenCopy || shouldNotifyHiddenAlreadySending) {
         await orca.host.call('notifications.show', { title: 'Quick Prompts', body: res.message }).catch(() => {})
       }
