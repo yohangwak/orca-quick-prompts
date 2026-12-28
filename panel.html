@@ -142,18 +142,20 @@
           <div id="modeChips" class="opt-chips" role="group" aria-label="Click action"></div>
         </div>
 
-          <div class="check-stack">
-            <label class="check-row">
-              <input id="fPinned" type="checkbox" />
+        <div class="field" id="pinSlotField">
+          <div class="field-row">
+            <span class="field-label-inline">
               <span class="inline-ico pin-ico" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg></span>
-              <span data-i18n="fieldPinned">Pin to status bar (max 8)</span>
-            </label>
-            <div id="pinSlotRow" class="pin-slot-row hidden">
-              <span id="pinSlotLabel" class="pin-slot-label">Pin order</span>
-              <input type="hidden" id="fPinPos" value="" />
-              <div id="pinSlotChips" class="pin-slot-chips" role="group" aria-label="Pin slot order"></div>
-              <div id="pinSlotHint" class="pin-slot-hint"></div>
-            </div>
+              <span id="pinSlotTitle" data-i18n="fieldPinned">Pin to status bar (max 8)</span>
+            </span>
+            <span id="pinSlotKeyBadge" class="pin-slot-key-badge"></span>
+          </div>
+          <input type="hidden" id="fPinPos" value="" />
+          <div id="pinSlotChips" class="pin-slot-chips" role="group" aria-labelledby="pinSlotTitle"></div>
+          <div id="pinSlotHint" class="pin-slot-hint hidden"></div>
+        </div>
+
+          <div class="check-stack">
             <label class="check-row">
               <input id="fConfirm" type="checkbox" />
               <span class="inline-ico danger-ico" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>

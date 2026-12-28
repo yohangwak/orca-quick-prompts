@@ -1718,6 +1718,26 @@ body {
   cursor: default;
 }
 
+.opt-chip.folder-chip-draggable {
+  cursor: grab;
+}
+
+.opt-chip.folder-chip-draggable:active {
+  cursor: grabbing;
+}
+
+.opt-chip.dragging {
+  opacity: 0.45;
+}
+
+.opt-chip.drop-before {
+  box-shadow: -3px 0 0 0 var(--info-border-strong);
+}
+
+.opt-chip.drop-after {
+  box-shadow: 3px 0 0 0 var(--info-border-strong);
+}
+
 .check-stack {
   display: flex;
   flex-direction: column;
@@ -1777,22 +1797,26 @@ body {
   color: var(--danger-ico);
 }
 
-.pin-slot-row {
-  display: flex;
+.field-label-inline {
+  display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 2px 0 2px 21px;
+  gap: 5px;
 }
 
-.pin-slot-label {
-  font-size: 11px;
+.pin-slot-key-badge {
+  font-family: var(--orca-font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
   color: var(--muted-fg);
   white-space: nowrap;
 }
 
+.pin-slot-key-badge.active {
+  color: var(--pin-fg-strong);
+  font-weight: 600;
+}
+
 .pin-slot-chips {
-  display: inline-flex;
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
@@ -1804,8 +1828,8 @@ body {
   align-items: center;
   justify-content: center;
   min-width: 24px;
-  height: 22px;
-  padding: 0 6px;
+  height: 24px;
+  padding: 0 5px;
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--muted-fg);
@@ -1815,6 +1839,14 @@ body {
   font-weight: 600;
   cursor: pointer;
   transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.pin-slot-btn.pin-none-btn {
+  min-width: auto;
+  padding: 0 7px;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
 }
 
 .pin-slot-btn.occupied::after {
@@ -1832,7 +1864,7 @@ body {
   background: var(--pin-fg-strong);
 }
 
-.pin-slot-btn:hover {
+.pin-slot-btn:hover:not(:disabled):not(.active) {
   background: var(--accent);
   color: var(--fg);
 }
@@ -1843,8 +1875,19 @@ body {
   color: var(--pin-fg-strong);
 }
 
+.pin-slot-btn.pin-none-btn.active {
+  background: var(--info-bg);
+  border-color: var(--info-border-strong);
+  color: var(--info-fg-strong);
+  font-weight: 600;
+}
+
+.pin-slot-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
 .pin-slot-hint {
-  flex-basis: 100%;
   font-size: 10.5px;
   line-height: 1.35;
   color: var(--muted-fg);

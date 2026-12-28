@@ -169,9 +169,7 @@
     customColorInput: document.getElementById('customColorInput'),
     addCustomColorBtn: document.getElementById('addCustomColorBtn'),
     customColorNote: document.getElementById('customColorNote'),
-    fPinned: document.getElementById('fPinned'),
-    pinSlotRow: document.getElementById('pinSlotRow'),
-    pinSlotLabel: document.getElementById('pinSlotLabel'),
+    pinSlotKeyBadge: document.getElementById('pinSlotKeyBadge'),
     fPinPos: document.getElementById('fPinPos'),
     pinSlotChips: document.getElementById('pinSlotChips'),
     pinSlotHint: document.getElementById('pinSlotHint'),
@@ -2200,13 +2198,60 @@
         : state.folders[0]?.id || ''
     els.fFolder.value = validId
     const isAddOpen = !els.inlineFolderBar?.classList.contains('hidden')
+    const canReorder = state.folders.length > 1
     els.folderChips.innerHTML = ''
     for (const f of state.folders) {
       const btn = document.createElement('button')
       btn.type = 'button'
-      btn.className = `opt-chip${validId === f.id ? ' active' : ''}`
+      btn.className = `opt-chip${validId === f.id ? ' active' : ''}${canReorder ? ' folder-chip-draggable' : ''}`
+      btn.dataset.folderId = f.id
       btn.innerHTML = `${FOLDER_ICO_SVG}<span>${escapeHtml(f.name)}</span>`
+      if (canReorder) {
+        btn.draggable = true
+        btn.title = tr('dragToReorder')
+        btn.addEventListener('dragstart', (e) => {
+          draggingFolderId = f.id
+          btn.classList.add('dragging')
+          if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = 'move'
+            e.dataTransfer.setData('application/x-qp-folder', f.id)
+          }
+        })
+        btn.addEventListener('dragend', () => {
+          draggingFolderId = null
+          justDraggedUntil = Date.now() + 250
+          clearDragIndicators()
+        })
+        btn.addEventListener('dragover', (e) => {
+          if (!draggingFolderId || draggingFolderId === f.id) return
+          e.preventDefault()
+          e.stopPropagation()
+          if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+          const rect = btn.getBoundingClientRect()
+          const isAfter = e.clientX > rect.left + rect.width / 2
+          btn.classList.toggle('drop-before', !isAfter)
+          btn.classList.toggle('drop-after', isAfter)
+        })
+        btn.addEventListener('dragleave', (e) => {
+          if (!btn.contains(e.relatedTarget)) {
+            btn.classList.remove('drop-before', 'drop-after')
+          }
+        })
+        btn.addEventListener('drop', (e) => {
+          if (!draggingFolderId || draggingFolderId === f.id) return
+          e.preventDefault()
+          e.stopPropagation()
+          const rect = btn.getBoundingClientRect()
+          const isAfter = e.clientX > rect.left + rect.width / 2
+          const draggedId = draggingFolderId
+          draggingFolderId = null
+          justDraggedUntil = Date.now() + 250
+          clearDragIndicators()
+          void reorderFolder(draggedId, f.id, isAfter ? 'after' : 'before')
+        })
+      }
       btn.addEventListener('click', () => {
+        if (Date.now() < justDraggedUntil) return
         els.fFolder.value = f.id
         renderFolderChips(f.id)
       })
@@ -2294,7 +2339,7 @@
         if (opt.disabled) return
         els.fScope.value = opt.id
         renderScopeChips(existingProjectName)
-        renderPinSlotPicker(true)
+        renderPinSlotPicker()
       })
       els.scopeChips.appendChild(btn)
     }
@@ -2575,11 +2620,11 @@
     renderToneSwatches()
   }
 
-  function renderPinSlotPicker(resetDefault = false) {
-    if (!els.pinSlotRow || !els.pinSlotChips || !els.fPinPos) return
-    const isPinned = Boolean(els.fPinned?.checked)
-    els.pinSlotRow.classList.toggle('hidden', !isPinned)
-    if (!isPinned) return
+  let modalPinWanted = false
+  let modalPinChosen = null
+
+  function renderPinSlotPicker({ restoreFocus = false } = {}) {
+    if (!els.pinSlotChips || !els.fPinPos) return
 
     const editingId = els.fSnippetId.value.trim()
     const existing = editingId ? state.snippets.find((s) => s.id === editingId) : null
@@ -2589,29 +2634,61 @@
         : workspace?.projectName || null
     const scope = els.fScope.value === 'project' && targetProjectName ? 'project' : 'global'
     const projName = scope === 'project' ? targetProjectName : null
+    const sameScopeAsExisting =
+      Boolean(existing) &&
+      existing.scope === scope &&
+      (scope === 'global' || existing.projectName === projName)
     const existingSlot =
-      existing && existing.pinned && Number.isInteger(existing.pinSlot) && existing.pinSlot >= 1 && existing.pinSlot <= MAX_PINNED
+      sameScopeAsExisting &&
+      existing.pinned &&
+      Number.isInteger(existing.pinSlot) &&
+      existing.pinSlot >= 1 &&
+      existing.pinSlot <= MAX_PINNED
         ? existing.pinSlot
         : null
 
     const occupantsBySlot = getPinOccupantsBySlot(scope, projName, editingId)
     const firstFree = findFirstFreePinSlot(scope, projName, editingId)
-    const defaultSlot = existingSlot || firstFree || 1
+    const isFullForUnpinned = existingSlot === null && firstFree === null
 
-    let selectedSlot = resetDefault ? defaultSlot : parseInt(els.fPinPos.value, 10)
-    if (!Number.isInteger(selectedSlot) || selectedSlot < 1 || selectedSlot > MAX_PINNED) {
-      selectedSlot = defaultSlot
+    let selectedSlot = null
+    if (modalPinWanted && !isFullForUnpinned) {
+      selectedSlot = modalPinChosen ?? existingSlot ?? firstFree
     }
-    els.fPinPos.value = String(selectedSlot)
+    els.fPinPos.value = selectedSlot !== null ? String(selectedSlot) : ''
 
-    const scDisplay = shortcuts?.slots?.[selectedSlot - 1]?.display || ''
-    if (els.pinSlotLabel) {
-      els.pinSlotLabel.textContent = scDisplay
-        ? tr('slotOrderWithKey', { key: scDisplay })
-        : tr('slotOrderPlain')
+    const sc = shortcuts || createDefaultShortcuts()
+    const scDisplay = selectedSlot !== null ? sc.slots?.[selectedSlot - 1]?.display || '' : ''
+    if (els.pinSlotKeyBadge) {
+      if (selectedSlot !== null) {
+        els.pinSlotKeyBadge.textContent = scDisplay
+        els.pinSlotKeyBadge.classList.add('active')
+      } else {
+        const uniform = sc.uniformPinPattern
+        els.pinSlotKeyBadge.textContent = uniform?.isUniform
+          ? tr.isCjk
+            ? uniform.displayRangeKo
+            : uniform.displayRangeEn
+          : ''
+        els.pinSlotKeyBadge.classList.remove('active')
+      }
     }
 
     els.pinSlotChips.innerHTML = ''
+    let focusedBtn = null
+    const noneBtn = document.createElement('button')
+    noneBtn.type = 'button'
+    noneBtn.className = `pin-slot-btn pin-none-btn${selectedSlot === null ? ' active' : ''}`
+    noneBtn.textContent = tr('noneLabel')
+    noneBtn.setAttribute('aria-pressed', String(selectedSlot === null))
+    noneBtn.addEventListener('click', () => {
+      modalPinWanted = false
+      modalPinChosen = null
+      renderPinSlotPicker({ restoreFocus: true })
+    })
+    if (selectedSlot === null) focusedBtn = noneBtn
+    els.pinSlotChips.appendChild(noneBtn)
+
     for (let slotNum = 1; slotNum <= MAX_PINNED; slotNum++) {
       const btn = document.createElement('button')
       btn.type = 'button'
@@ -2620,53 +2697,77 @@
       const isCurrent = existingSlot === slotNum
       btn.className = `pin-slot-btn${selectedSlot === slotNum ? ' active' : ''}${occupant ? ' occupied' : ''}`
       btn.textContent = String(slotNum)
-      const sc = shortcuts?.slots?.[slotNum - 1]?.display || ''
-      const scPart = sc ? ` (${sc})` : ''
-      if (isCurrent) {
-        btn.title = tr('slotCurrentTitle', { num: slotNum, key: scPart })
-      } else if (occupant) {
-        if (existingSlot !== null) {
-          btn.title = tr('slotSwapTitle', { num: slotNum, key: scPart, occupant: occupant.label })
-        } else {
-          const moveTo = findFirstFreePinSlot(occupant.scope, occupant.projectName, occupant.id, slotNum)
-          btn.title = moveTo
-            ? tr('slotInsertBeforeTitle', { num: slotNum, key: scPart, occupant: occupant.label, to: moveTo })
-            : tr('slotAddTitle', { num: slotNum, key: scPart })
-        }
+      btn.setAttribute('aria-pressed', String(selectedSlot === slotNum))
+      if (isFullForUnpinned) {
+        btn.disabled = true
+        btn.title = tr('maxPinsToast', { max: MAX_PINNED })
       } else {
-        btn.title = tr('slotAddTitle', { num: slotNum, key: scPart })
+        const slotSc = sc.slots?.[slotNum - 1]?.display || ''
+        const scPart = slotSc ? ` (${slotSc})` : ''
+        if (isCurrent) {
+          btn.title = tr('slotCurrentTitle', { num: slotNum, key: scPart })
+        } else if (occupant) {
+          if (existingSlot !== null) {
+            btn.title = tr('slotSwapTitle', { num: slotNum, key: scPart, occupant: occupant.label })
+          } else {
+            const moveTo = findFirstFreePinSlot(occupant.scope, occupant.projectName, occupant.id, slotNum)
+            btn.title = moveTo
+              ? tr('slotInsertBeforeTitle', { num: slotNum, key: scPart, occupant: occupant.label, to: moveTo })
+              : tr('slotAddTitle', { num: slotNum, key: scPart })
+          }
+        } else {
+          btn.title = tr('slotAddTitle', { num: slotNum, key: scPart })
+        }
+        btn.addEventListener('click', () => {
+          modalPinWanted = true
+          modalPinChosen = slotNum
+          renderPinSlotPicker({ restoreFocus: true })
+        })
       }
-      btn.addEventListener('click', () => {
-        els.fPinPos.value = String(slotNum)
-        renderPinSlotPicker(false)
-      })
+      if (selectedSlot === slotNum) focusedBtn = btn
       els.pinSlotChips.appendChild(btn)
     }
 
+    if (restoreFocus && focusedBtn && !focusedBtn.disabled) {
+      focusedBtn.focus()
+    }
+
     if (els.pinSlotHint) {
-      const scPart = scDisplay ? ` (${scDisplay})` : ''
-      const targetOccupant = (occupantsBySlot.get(selectedSlot) || [])[0] || null
-      if (existingSlot === selectedSlot) {
-        els.pinSlotHint.textContent = tr('slotHintKeep', { num: selectedSlot, key: scPart })
-        els.pinSlotHint.classList.remove('is-change')
-      } else if (targetOccupant) {
-        if (existingSlot !== null) {
-          els.pinSlotHint.textContent = tr('slotHintSwap', {
-            occupant: targetOccupant.label,
-            from: existingSlot,
-            to: selectedSlot
-          })
-          els.pinSlotHint.classList.add('is-change')
+      if (selectedSlot === null) {
+        if (isFullForUnpinned) {
+          els.pinSlotHint.textContent = tr('maxPinsToast', { max: MAX_PINNED })
+          els.pinSlotHint.classList.remove('hidden', 'is-change')
         } else {
-          const moveTo = findFirstFreePinSlot(targetOccupant.scope, targetOccupant.projectName, targetOccupant.id, selectedSlot)
-          els.pinSlotHint.textContent = moveTo
-            ? tr('slotHintShift', { occupant: targetOccupant.label, to: moveTo })
-            : tr('slotHintAdd', { num: selectedSlot, key: scPart })
-          els.pinSlotHint.classList.toggle('is-change', Boolean(moveTo))
+          els.pinSlotHint.textContent = ''
+          els.pinSlotHint.classList.add('hidden')
+          els.pinSlotHint.classList.remove('is-change')
         }
       } else {
-        els.pinSlotHint.textContent = tr('slotHintAdd', { num: selectedSlot, key: scPart })
-        els.pinSlotHint.classList.remove('is-change')
+        els.pinSlotHint.classList.remove('hidden')
+        const scPart = scDisplay ? ` (${scDisplay})` : ''
+        const targetOccupant = (occupantsBySlot.get(selectedSlot) || [])[0] || null
+        if (existingSlot === selectedSlot) {
+          els.pinSlotHint.textContent = tr('slotHintKeep', { num: selectedSlot, key: scPart })
+          els.pinSlotHint.classList.remove('is-change')
+        } else if (targetOccupant) {
+          if (existingSlot !== null) {
+            els.pinSlotHint.textContent = tr('slotHintSwap', {
+              occupant: targetOccupant.label,
+              from: existingSlot,
+              to: selectedSlot
+            })
+            els.pinSlotHint.classList.add('is-change')
+          } else {
+            const moveTo = findFirstFreePinSlot(targetOccupant.scope, targetOccupant.projectName, targetOccupant.id, selectedSlot)
+            els.pinSlotHint.textContent = moveTo
+              ? tr('slotHintShift', { occupant: targetOccupant.label, to: moveTo })
+              : tr('slotHintAdd', { num: selectedSlot, key: scPart })
+            els.pinSlotHint.classList.toggle('is-change', Boolean(moveTo))
+          }
+        } else {
+          els.pinSlotHint.textContent = tr('slotHintAdd', { num: selectedSlot, key: scPart })
+          els.pinSlotHint.classList.remove('is-change')
+        }
       }
     }
   }
@@ -2707,8 +2808,10 @@
     renderScopeChips(isEdit && snippet.scope === 'project' ? snippet.projectName || null : null)
     els.fMode.value = isEdit ? snippet.mode : 'send'
     renderModeChips()
-    els.fPinned.checked = isEdit ? Boolean(snippet.pinned) : false
-    renderPinSlotPicker(true)
+    modalPinWanted = isEdit ? Boolean(snippet.pinned) : false
+    modalPinChosen = null
+    els.fPinPos.value = ''
+    renderPinSlotPicker()
     els.fConfirm.checked = isEdit ? Boolean(snippet.confirm) : false
     els.deleteSnippetBtn.classList.toggle('hidden', !isEdit)
 
@@ -2730,6 +2833,9 @@
     nextFolders.splice(nextIdx, 0, moved)
     await saveState({ ...state, folders: nextFolders })
     renderFolderManager()
+    if (els.snippetModal && !els.snippetModal.classList.contains('hidden')) {
+      renderFolderChips(els.fFolder.value)
+    }
   }
 
   async function reorderFolder(draggedId, targetId, position) {
@@ -2744,6 +2850,9 @@
     if (nextFolders.every((f, i) => f.id === state.folders[i]?.id)) return
     await saveState({ ...state, folders: nextFolders })
     renderFolderManager()
+    if (els.snippetModal && !els.snippetModal.classList.contains('hidden')) {
+      renderFolderChips(els.fFolder.value)
+    }
   }
 
   function renderFolderManager() {
@@ -3096,7 +3205,6 @@
     }
   })
   els.addCustomColorBtn?.addEventListener('click', () => void handleAddCustomColor())
-  els.fPinned?.addEventListener('change', () => renderPinSlotPicker(true))
 
   document.querySelectorAll('.var-chip').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -3120,7 +3228,8 @@
     const text = els.fText.value
     if (!label || !text.trim()) return
 
-    const wantPin = els.fPinned.checked
+    const rawDesiredPin = els.fPinPos ? parseInt(els.fPinPos.value, 10) : NaN
+    const wantPin = Number.isInteger(rawDesiredPin) && rawDesiredPin >= 1 && rawDesiredPin <= MAX_PINNED
     const existing = state.snippets.find((s) => s.id === id)
     const targetProjectName =
       existing && existing.scope === 'project' && existing.projectName
@@ -3874,6 +3983,10 @@
         !els.folderManagerList.contains(document.activeElement)
       ) {
         renderFolderManager()
+      }
+      if (!els.snippetModal.classList.contains('hidden')) {
+        renderFolderChips(els.fFolder.value)
+        renderPinSlotPicker()
       }
     })
     window.orca.plugin.on('sync.status', (payload) => {
