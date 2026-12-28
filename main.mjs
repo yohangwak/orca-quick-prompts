@@ -94,6 +94,10 @@ export default async function activate(orca) {
   let targetsStateReadyPromise = null
   const cachedTargetBundleByWorkspace = new Map()
   const cachedRemoteAgentsSnapshotByEnv = new Map()
+  const REMOTE_ENV_FAILURE_BACKOFF_MS = 15000
+  const failedRemoteEnvUntil = new Map() // envId -> retryAfterMs
+  let lastKnownOmittedRemoteEnvIds = []
+  let disposed = false
   const knownAgentPaneKeys = new Set()
   const pendingStatusBarConfirm = new Map() // slotIndex -> { snippetId, timer }
   const inFlightSends = new Map() // snippetId -> { startedAt, label }
@@ -319,12 +323,15 @@ export default async function activate(orca) {
   }
 
   activeDeactivateCleanup = () => {
+    disposed = true
     for (const entry of pendingStatusBarConfirm.values()) {
       if (entry?.timer) clearTimeout(entry.timer)
     }
     pendingStatusBarConfirm.clear()
     inFlightSends.clear()
     recentSends.clear()
+    failedRemoteEnvUntil.clear()
+    lastKnownOmittedRemoteEnvIds = []
     if (agentStatusDebounceTimer) {
       clearTimeout(agentStatusDebounceTimer)
       agentStatusDebounceTimer = null
@@ -833,6 +840,50 @@ export default async function activate(orca) {
     return m ? m[1] : null
   }
 
+  function pickProbeableRemoteEnvs(envIds) {
+    if (!Array.isArray(envIds) || envIds.length === 0) return []
+    const now = Date.now()
+    const ready = envIds.filter((id) => (failedRemoteEnvUntil.get(id) || 0) <= now)
+    return ready.length > 0 ? ready : envIds
+  }
+
+  function raceFirstMatch(items, worker) {
+    if (!Array.isArray(items) || items.length === 0) return Promise.resolve(null)
+    return new Promise((resolve) => {
+      let pending = items.length
+      let settled = false
+      for (const item of items) {
+        Promise.resolve()
+          .then(() => worker(item))
+          .then((res) => {
+            if (!settled && res) {
+              settled = true
+              resolve(res)
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            pending -= 1
+            if (!settled && pending === 0) {
+              settled = true
+              resolve(null)
+            }
+          })
+      }
+    })
+  }
+
+  function findCachedRemoteEnvForWorkspace(ctx, meta) {
+    const now = Date.now()
+    for (const [rEnvId, snap] of cachedRemoteAgentsSnapshotByEnv.entries()) {
+      if ((failedRemoteEnvUntil.get(rEnvId) || 0) > now) continue
+      if ((snap?.agents || []).some((a) => agentMatchesWorkspace(a, ctx, meta))) {
+        return { envId: rEnvId, snap }
+      }
+    }
+    return null
+  }
+
   async function resolveRemoteWorktreeIdentity(ctx, envIds) {
     const wsId = ctx?.workspaceId
     if (!wsId) return null
@@ -842,30 +893,34 @@ export default async function activate(orca) {
     const instId = extractInstanceId(wsId)
     if (!instId || !envIds || envIds.length === 0) return null
 
-    const results = await Promise.all(
-      envIds.map(async (rEnvId) => {
-        try {
-          const r = await runOrcaJson(['worktree', 'list', '--environment', rEnvId], 6000)
-          const hit = (r?.result?.worktrees || []).find(
-            (w) => w.instanceId === instId || w.identity?.instanceId === instId || (w.identity?.key && w.identity.key.endsWith(`:${instId}`))
-          )
-          if (!hit) return null
-          const proj =
-            typeof hit.projectId === 'string' && hit.projectId.includes('/')
-              ? hit.projectId.split('/').pop()
-              : null
-          return {
-            envId: rEnvId,
-            worktreeId: hit.id || null,
-            workspacePath: hit.path || null,
-            projectName: proj
-          }
-        } catch {
+    const probeEnvs = pickProbeableRemoteEnvs(envIds)
+    const found = await raceFirstMatch(probeEnvs, async (rEnvId) => {
+      try {
+        const r = await runOrcaJson(['worktree', 'list', '--environment', rEnvId], 6000)
+        if (!r || r.ok === false || !Array.isArray(r?.result?.worktrees)) {
+          failedRemoteEnvUntil.set(rEnvId, Date.now() + REMOTE_ENV_FAILURE_BACKOFF_MS)
           return null
         }
-      })
-    )
-    const found = results.find(Boolean) || null
+        failedRemoteEnvUntil.delete(rEnvId)
+        const hit = r.result.worktrees.find(
+          (w) => w.instanceId === instId || w.identity?.instanceId === instId || (w.identity?.key && w.identity.key.endsWith(`:${instId}`))
+        )
+        if (!hit) return null
+        const proj =
+          typeof hit.projectId === 'string' && hit.projectId.includes('/')
+            ? hit.projectId.split('/').pop()
+            : null
+        return {
+          envId: rEnvId,
+          worktreeId: hit.id || null,
+          workspacePath: hit.path || null,
+          projectName: proj
+        }
+      } catch {
+        failedRemoteEnvUntil.set(rEnvId, Date.now() + REMOTE_ENV_FAILURE_BACKOFF_MS)
+        return null
+      }
+    })
     if (found) {
       resolvedRemoteWorktreeByWsId.set(wsId, found)
       resolvedEnvByWorkspace.set(wsId, found.envId)
@@ -1115,6 +1170,7 @@ export default async function activate(orca) {
   }
 
   function recordAgentSnapshot(rawAgents, sourceEnvId) {
+    if (disposed) return
     const list = Array.isArray(rawAgents) ? rawAgents : []
     if (sourceEnvId) {
       cachedRemoteAgentsSnapshotByEnv.set(sourceEnvId, { agents: list, fetchedAt: Date.now() })
@@ -1275,12 +1331,22 @@ export default async function activate(orca) {
       void syncStatusBar()
     }
     const localTerminalCount = (ctx.terminals || []).length
-    const envId =
+    let envId =
       meta.hostId && meta.hostId.startsWith('runtime:')
         ? meta.hostId.slice('runtime:'.length)
         : resolvedEnvByWorkspace.get(wsKey) || null
 
-    const snap = envId ? cachedRemoteAgentsSnapshotByEnv.get(envId) : cachedLocalAgentsSnapshot
+    let snap = envId ? cachedRemoteAgentsSnapshotByEnv.get(envId) : cachedLocalAgentsSnapshot
+    if (!envId && localTerminalCount === 0) {
+      const localHasMatch = (snap?.agents || []).some((a) => agentMatchesWorkspace(a, ctx, meta))
+      if (!localHasMatch) {
+        const cachedRemote = findCachedRemoteEnvForWorkspace(ctx, meta)
+        if (cachedRemote) {
+          envId = cachedRemote.envId
+          snap = cachedRemote.snap
+        }
+      }
+    }
     const cachedEntry = cachedTargetBundleByWorkspace.get(wsKey)
     if (!snap && !cachedEntry) return null
 
@@ -1350,6 +1416,16 @@ export default async function activate(orca) {
           targets.push({ ...t })
         }
       }
+    }
+
+    // Avoid flashing an empty target state before remote paired hosts have been probed for a newly visited workspace.
+    if (
+      targets.length === 0 &&
+      !envId &&
+      !cachedEntry &&
+      (lastKnownOmittedRemoteEnvIds.length > 0 || cachedRemoteAgentsSnapshotByEnv.size > 0)
+    ) {
+      return null
     }
 
     sortTargetsStable(wsKey, targets, ctx.tabs)
@@ -1552,7 +1628,9 @@ export default async function activate(orca) {
         prefetchedRemoteTermEnvId = envId
         if (!res || res.ok === false || !Array.isArray(res?.result?.agents)) {
           agentListFailed = true
+          failedRemoteEnvUntil.set(envId, Date.now() + REMOTE_ENV_FAILURE_BACKOFF_MS)
         } else {
+          failedRemoteEnvUntil.delete(envId)
           recordAgentSnapshot(res.result.agents, envId)
         }
         matchedCount = collectAgents(res?.result?.agents, envId)
@@ -1579,6 +1657,7 @@ export default async function activate(orca) {
           const remoteEnvIds = omittedHostIds
             .filter((h) => typeof h === 'string' && h.startsWith('runtime:'))
             .map((h) => h.slice('runtime:'.length))
+          lastKnownOmittedRemoteEnvIds = remoteEnvIds
 
           if (!meta.resolvedWorktreeId && !meta.workspacePath && extractInstanceId(ctx.workspaceId)) {
             const resolved = await resolveRemoteWorktreeIdentity(ctx, remoteEnvIds)
@@ -1602,31 +1681,55 @@ export default async function activate(orca) {
               prefetchedRemoteTermRes = termRes
               prefetchedRemoteTermEnvId = resolved.envId
               if (Array.isArray(r?.result?.agents)) {
+                failedRemoteEnvUntil.delete(resolved.envId)
                 recordAgentSnapshot(r.result.agents, resolved.envId)
+              } else {
+                failedRemoteEnvUntil.set(resolved.envId, Date.now() + REMOTE_ENV_FAILURE_BACKOFF_MS)
               }
               matchedCount = collectAgents(r?.result?.agents || [], resolved.envId)
             }
           }
 
-          if (matchedCount === 0 && !prefetchedRemoteTermRes) {
-            const remoteResults = await Promise.all(
-              remoteEnvIds.map(async (rEnvId) => {
-                try {
-                  const r = await runOrcaJson(['agent', 'list', '--environment', rEnvId], 6000)
-                  if (Array.isArray(r?.result?.agents)) {
-                    recordAgentSnapshot(r.result.agents, rEnvId)
-                  }
-                  return { rEnvId, agents: r?.result?.agents || [] }
-                } catch {
-                  return { rEnvId, agents: [] }
+          if (matchedCount === 0 && !prefetchedRemoteTermRes && remoteEnvIds.length > 0) {
+            const probeOneRemoteEnv = async (rEnvId) => {
+              const startedAt = Date.now()
+              try {
+                const r = await runOrcaJson(['agent', 'list', '--environment', rEnvId], 6000)
+                if (disposed) return null
+                if (!r || r.ok === false || !Array.isArray(r?.result?.agents)) {
+                  failedRemoteEnvUntil.set(rEnvId, Date.now() + REMOTE_ENV_FAILURE_BACKOFF_MS)
+                  return null
                 }
-              })
-            )
-            for (const { rEnvId, agents } of remoteResults) {
-              const count = collectAgents(agents, rEnvId)
+                failedRemoteEnvUntil.delete(rEnvId)
+                const existing = cachedRemoteAgentsSnapshotByEnv.get(rEnvId)
+                if (!existing || existing.fetchedAt <= startedAt) {
+                  recordAgentSnapshot(r.result.agents, rEnvId)
+                }
+                const agents = r.result.agents
+                return agents.some((a) => agentMatchesWorkspace(a, ctx, meta))
+                  ? { rEnvId, agents }
+                  : null
+              } catch {
+                if (!disposed) {
+                  failedRemoteEnvUntil.set(rEnvId, Date.now() + REMOTE_ENV_FAILURE_BACKOFF_MS)
+                }
+                return null
+              }
+            }
+
+            // Order any cached-matching env first, and race concurrently so an offline peer never stalls discovery.
+            const cachedHint = findCachedRemoteEnvForWorkspace(ctx, meta)
+            const probeEnvs = pickProbeableRemoteEnvs(remoteEnvIds)
+            if (cachedHint && probeEnvs.includes(cachedHint.envId)) {
+              probeEnvs.splice(probeEnvs.indexOf(cachedHint.envId), 1)
+              probeEnvs.unshift(cachedHint.envId)
+            }
+            const hit = await raceFirstMatch(probeEnvs, probeOneRemoteEnv)
+            if (hit) {
+              const count = collectAgents(hit.agents, hit.rEnvId)
               if (count > 0) {
-                resolvedEnvByWorkspace.set(wsKey, rEnvId)
-                envId = rEnvId
+                resolvedEnvByWorkspace.set(wsKey, hit.rEnvId)
+                envId = hit.rEnvId
                 matchedCount += count
               }
             }
@@ -2751,6 +2854,9 @@ export default async function activate(orca) {
   })
 
   orca.panels.handle('targets.list', async (input) => {
+    if (input?.forceFresh) {
+      failedRemoteEnvUntil.clear()
+    }
     const bundle = await listTargets({ forceFresh: Boolean(input?.forceFresh) })
     lastPostedTargetsJson = targetsUiSignature(bundle)
     return bundle
