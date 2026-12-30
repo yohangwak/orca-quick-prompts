@@ -736,7 +736,7 @@
   let pendingSaveCount = 0
   let lastCommittedState = state
 
-  async function saveState(nextStateOrUpdater) {
+  async function saveState(nextStateOrUpdater, successMessage) {
     const nextState =
       typeof nextStateOrUpdater === 'function' ? nextStateOrUpdater(state) : nextStateOrUpdater
     state = nextState
@@ -748,6 +748,8 @@
         if (res?.settings) settings = res.settings
         if (res?.syncResult?.error) {
           showToast(tr('syncWriteFailed', { msg: res.syncResult.error }), true)
+        } else if (successMessage) {
+          showToast(successMessage)
         }
         return { ok: true, res }
       } catch (err) {
@@ -871,11 +873,11 @@
 
     const nextSnippets = [...without.slice(0, insertIdx), updatedDragged, ...without.slice(insertIdx)]
     const movedFolder = updatedDragged.folderId !== dragged.folderId
-    if (!(await saveState({ ...state, snippets: nextSnippets }))) return
-    if (movedFolder) {
-      const folderName = state.folders.find((f) => f.id === targetFolderId)?.name || ''
-      showToast(tr('movedToFolder', { label: dragged.label, folder: folderName }))
-    }
+    const folderName = state.folders.find((f) => f.id === targetFolderId)?.name || ''
+    await saveState(
+      { ...state, snippets: nextSnippets },
+      movedFolder ? tr('movedToFolder', { label: dragged.label, folder: folderName }) : null
+    )
   }
 
   function bindCardDrag(card, snippet, { draggable, isTile, folderId }) {
@@ -1283,24 +1285,37 @@
     })
   }
 
+  // Rebuilding a confirmation must not send keyboard users back to the document.
+  function renderConfirmation(snippet, selector) {
+    const focused = document.activeElement
+    const card = focused?.closest('[data-snippet-id]')
+    const restore = card?.dataset.snippetId === snippet.id && focused.matches(selector)
+    renderContent()
+    if (!restore) return
+    const replacement = els.contentArea.querySelector('[data-snippet-id="' + CSS.escape(snippet.id) + '"]')
+    const control = replacement?.matches(selector) ? replacement : replacement?.querySelector(selector)
+    control?.focus({ preventScroll: true })
+  }
+
   async function handleRunSnippet(snippet, modeOverride, triggerEl) {
     const baseMode = snippet.mode || 'send'
     const effectiveMode =
       modeOverride || (settings.composeOnlyMode && baseMode === 'send' ? 'insert' : baseMode)
     if (snippet.confirm && effectiveMode === 'send') {
+      const selector = '.tile-card, .list-actions button:first-child'
       if (!confirmingMap.has(snippet.id)) {
         const timer = setTimeout(() => {
           confirmingMap.delete(snippet.id)
-          renderContent()
+          renderConfirmation(snippet, selector)
         }, 3500)
         confirmingMap.set(snippet.id, timer)
-        renderContent()
+        renderConfirmation(snippet, selector)
         showToast(tr('confirmGuardToast', { label: snippet.label }))
         return
       }
       clearTimeout(confirmingMap.get(snippet.id))
       confirmingMap.delete(snippet.id)
-      renderContent()
+      renderConfirmation(snippet, selector)
     }
 
     if (triggerEl) triggerEl.classList.add('sending')
@@ -1343,8 +1358,7 @@
       const nextSnippets = state.snippets.map((s) =>
         s.id === snippet.id ? { ...s, pinned: false, pinSlot: null } : s
       )
-      if (!(await saveState({ ...state, snippets: nextSnippets }))) return
-      showToast(tr('unpinnedToast', { label: snippet.label }))
+      await saveState({ ...state, snippets: nextSnippets }, tr('unpinnedToast', { label: snippet.label }))
       return
     }
     const freeSlot = findFirstFreePinSlot(snippet.scope, snippet.projectName, snippet.id)
@@ -1355,8 +1369,7 @@
     const nextSnippets = state.snippets.map((s) =>
       s.id === snippet.id ? { ...s, pinned: true, pinSlot: freeSlot } : s
     )
-    if (!(await saveState({ ...state, snippets: nextSnippets }))) return
-    showToast(tr('pinnedToast', { label: snippet.label }))
+    await saveState({ ...state, snippets: nextSnippets }, tr('pinnedToast', { label: snippet.label }))
   }
 
   const EDIT_ICON_SVG =
@@ -1395,7 +1408,7 @@
       clearTimeout(cardMenuState.deleteTimer)
     }
     if (els.cardContextMenu.contains(document.activeElement)) {
-      const trigger = cardMenuState.anchorEl || cardMenuState.cardEl?.querySelector('.tile-more-btn')
+      const trigger = cardMenuState.anchorEl || cardMenuState.cardEl?.querySelector('.tile-more-btn, .edit-ico')
       trigger?.focus({ preventScroll: true })
     }
     cardMenuState.cardEl?.classList.remove('menu-open')
@@ -1425,8 +1438,7 @@
       confirmingMap.delete(snippet.id)
     }
     const nextSnippets = state.snippets.filter((s) => s.id !== snippet.id)
-    if (!(await saveState({ ...state, snippets: nextSnippets }))) return
-    showToast(tr('snippetDeleted'))
+    await saveState({ ...state, snippets: nextSnippets }, tr('snippetDeleted'))
   }
 
   function openCardContextMenu(snippet, pos, { cardEl = null, anchorEl = null, pinnedSlotMap = null } = {}) {
@@ -1577,12 +1589,13 @@
 
   async function handleDeleteSnippet(snippet) {
     if (!snippetDeleteConfirmMap.has(snippet.id)) {
+      const selector = '.list-actions .danger-ico'
       const timer = setTimeout(() => {
         snippetDeleteConfirmMap.delete(snippet.id)
-        renderContent()
+        renderConfirmation(snippet, selector)
       }, 3000)
       snippetDeleteConfirmMap.set(snippet.id, timer)
-      renderContent()
+      renderConfirmation(snippet, selector)
       return
     }
     await deleteSnippetConfirmed(snippet)
@@ -1803,7 +1816,7 @@
       void handleRunSnippet(snippet, modeOverride, card)
     })
     card.addEventListener('keydown', (e) => {
-      if (e.target !== card) return
+      if (e.target !== card || e.repeat || e.isComposing) return
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault()
         const modeOverride = e.shiftKey ? altMode : undefined
@@ -3371,9 +3384,8 @@
     snippetFormSubmitting = true
     if (els.saveSnippetBtn) els.saveSnippetBtn.disabled = true
     try {
-      if (!(await saveState({ ...state, snippets: nextSnippets }))) return
-      closeSnippetModal()
-      showToast(existing ? tr('snippetUpdated') : tr('snippetAdded'))
+      const message = existing ? tr('snippetUpdated') : tr('snippetAdded')
+      if (await saveState({ ...state, snippets: nextSnippets }, message)) closeSnippetModal()
     } finally {
       snippetFormSubmitting = false
       if (els.saveSnippetBtn) els.saveSnippetBtn.disabled = false
@@ -3393,9 +3405,7 @@
     }
     resetModalDeleteConfirm()
     const nextSnippets = state.snippets.filter((s) => s.id !== id)
-    if (!(await saveState({ ...state, snippets: nextSnippets }))) return
-    closeSnippetModal()
-    showToast(tr('snippetDeleted'))
+    if (await saveState({ ...state, snippets: nextSnippets }, tr('snippetDeleted'))) closeSnippetModal()
   })
 
   els.settingsBtn.addEventListener('click', () => openSettingsModal())
@@ -3771,6 +3781,10 @@
   })
 
   document.addEventListener('keydown', (e) => {
+    if (e.repeat && e.key === 'Enter' && e.target.closest?.('button')) {
+      e.preventDefault()
+      return
+    }
     const isSnippetModalOpen = !els.snippetModal.classList.contains('hidden')
     const isSettingsModalOpen = !els.settingsModal.classList.contains('hidden')
 

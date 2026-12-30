@@ -2456,10 +2456,6 @@ input::placeholder, textarea::placeholder {
 @media (any-pointer: coarse) {
   button, .act-chip, .act-chip.ico-chip, .emoji-chip, .pin-slot-btn, .pin-slot-btn.pin-none-btn,
   input:not([type="checkbox"]), .check-row, .pin-summary {
-  font: inherit;
-  border: 0;
-  background: transparent;
-  color: inherit;
     min-height: 44px;
     min-width: 44px;
   }
