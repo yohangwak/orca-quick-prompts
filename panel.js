@@ -736,7 +736,7 @@
   let pendingSaveCount = 0
   let lastCommittedState = state
 
-  async function saveState(nextStateOrUpdater) {
+  async function saveState(nextStateOrUpdater, successMessage) {
     const nextState =
       typeof nextStateOrUpdater === 'function' ? nextStateOrUpdater(state) : nextStateOrUpdater
     state = nextState
@@ -748,6 +748,8 @@
         if (res?.settings) settings = res.settings
         if (res?.syncResult?.error) {
           showToast(tr('syncWriteFailed', { msg: res.syncResult.error }), true)
+        } else if (successMessage) {
+          showToast(successMessage)
         }
         return { ok: true, res }
       } catch (err) {
@@ -766,6 +768,7 @@
       }
       render()
     }
+    return outcome.ok
   }
 
   async function reorderSnippet(draggedId, targetId, position, targetFolderId) {
@@ -870,11 +873,11 @@
 
     const nextSnippets = [...without.slice(0, insertIdx), updatedDragged, ...without.slice(insertIdx)]
     const movedFolder = updatedDragged.folderId !== dragged.folderId
-    await saveState({ ...state, snippets: nextSnippets })
-    if (movedFolder) {
-      const folderName = state.folders.find((f) => f.id === targetFolderId)?.name || ''
-      showToast(tr('movedToFolder', { label: dragged.label, folder: folderName }))
-    }
+    const folderName = state.folders.find((f) => f.id === targetFolderId)?.name || ''
+    await saveState(
+      { ...state, snippets: nextSnippets },
+      movedFolder ? tr('movedToFolder', { label: dragged.label, folder: folderName }) : null
+    )
   }
 
   function bindCardDrag(card, snippet, { draggable, isTile, folderId }) {
@@ -1246,6 +1249,9 @@
 
   function renderToolbarState() {
     const viewMode = state.ui?.viewMode || 'tile'
+    els.viewTileBtn.setAttribute('aria-pressed', String(viewMode === 'tile'))
+    els.viewListBtn.setAttribute('aria-pressed', String(viewMode === 'list'))
+    els.pinSummary.setAttribute('aria-pressed', String(pinnedOnly))
     els.viewTileBtn.classList.toggle('active', viewMode === 'tile')
     els.viewListBtn.classList.toggle('active', viewMode === 'list')
     if (els.pinFilterBtn) {
@@ -1260,6 +1266,7 @@
     els.pinSummary.innerHTML = showBar
       ? `${PIN_BADGE_SVG}<span>${pinnedCount}/${MAX_PINNED}</span>`
       : `${PIN_BADGE_SVG}<span>${pinnedCount}/${MAX_PINNED} · ${escapeHtml(tr('hiddenLabel'))}</span>`
+    els.pinSummary.setAttribute('aria-label', tr('pinFilterTitle') + ' ' + els.pinSummary.textContent)
     els.pinSummary.title = showBar ? tr('pinSummaryTitle') : tr('pinSummaryHiddenTitle')
   }
 
@@ -1278,24 +1285,37 @@
     })
   }
 
+  // Rebuilding a confirmation must not send keyboard users back to the document.
+  function renderConfirmation(snippet, selector) {
+    const focused = document.activeElement
+    const card = focused?.closest('[data-snippet-id]')
+    const restore = card?.dataset.snippetId === snippet.id && focused.matches(selector)
+    renderContent()
+    if (!restore) return
+    const replacement = els.contentArea.querySelector('[data-snippet-id="' + CSS.escape(snippet.id) + '"]')
+    const control = replacement?.matches(selector) ? replacement : replacement?.querySelector(selector)
+    control?.focus({ preventScroll: true })
+  }
+
   async function handleRunSnippet(snippet, modeOverride, triggerEl) {
     const baseMode = snippet.mode || 'send'
     const effectiveMode =
       modeOverride || (settings.composeOnlyMode && baseMode === 'send' ? 'insert' : baseMode)
     if (snippet.confirm && effectiveMode === 'send') {
+      const selector = '.tile-card, .list-actions button:first-child'
       if (!confirmingMap.has(snippet.id)) {
         const timer = setTimeout(() => {
           confirmingMap.delete(snippet.id)
-          renderContent()
+          renderConfirmation(snippet, selector)
         }, 3500)
         confirmingMap.set(snippet.id, timer)
-        renderContent()
+        renderConfirmation(snippet, selector)
         showToast(tr('confirmGuardToast', { label: snippet.label }))
         return
       }
       clearTimeout(confirmingMap.get(snippet.id))
       confirmingMap.delete(snippet.id)
-      renderContent()
+      renderConfirmation(snippet, selector)
     }
 
     if (triggerEl) triggerEl.classList.add('sending')
@@ -1338,8 +1358,7 @@
       const nextSnippets = state.snippets.map((s) =>
         s.id === snippet.id ? { ...s, pinned: false, pinSlot: null } : s
       )
-      await saveState({ ...state, snippets: nextSnippets })
-      showToast(tr('unpinnedToast', { label: snippet.label }))
+      await saveState({ ...state, snippets: nextSnippets }, tr('unpinnedToast', { label: snippet.label }))
       return
     }
     const freeSlot = findFirstFreePinSlot(snippet.scope, snippet.projectName, snippet.id)
@@ -1350,8 +1369,7 @@
     const nextSnippets = state.snippets.map((s) =>
       s.id === snippet.id ? { ...s, pinned: true, pinSlot: freeSlot } : s
     )
-    await saveState({ ...state, snippets: nextSnippets })
-    showToast(tr('pinnedToast', { label: snippet.label }))
+    await saveState({ ...state, snippets: nextSnippets }, tr('pinnedToast', { label: snippet.label }))
   }
 
   const EDIT_ICON_SVG =
@@ -1389,6 +1407,10 @@
     if (cardMenuState.deleteTimer) {
       clearTimeout(cardMenuState.deleteTimer)
     }
+    if (els.cardContextMenu.contains(document.activeElement)) {
+      const trigger = cardMenuState.anchorEl || cardMenuState.cardEl?.querySelector('.tile-more-btn, .edit-ico')
+      trigger?.focus({ preventScroll: true })
+    }
     cardMenuState.cardEl?.classList.remove('menu-open')
     cardMenuState.anchorEl?.setAttribute('aria-expanded', 'false')
     cardMenuState = {
@@ -1416,8 +1438,7 @@
       confirmingMap.delete(snippet.id)
     }
     const nextSnippets = state.snippets.filter((s) => s.id !== snippet.id)
-    await saveState({ ...state, snippets: nextSnippets })
-    showToast(tr('snippetDeleted'))
+    await saveState({ ...state, snippets: nextSnippets }, tr('snippetDeleted'))
   }
 
   function openCardContextMenu(snippet, pos, { cardEl = null, anchorEl = null, pinnedSlotMap = null } = {}) {
@@ -1543,16 +1564,38 @@
     menu.style.left = `${Math.round(left)}px`
     menu.style.top = `${Math.round(top)}px`
     menu.style.visibility = ''
+    editItem.focus({ preventScroll: true })
   }
+
+  els.cardContextMenu.addEventListener('keydown', (e) => {
+    const items = Array.from(els.cardContextMenu.querySelectorAll('[role="menuitem"]'))
+    const index = items.indexOf(document.activeElement)
+    if (index < 0) return
+    if (e.key === 'Tab') {
+      closeCardContextMenu()
+      return
+    }
+    const next = {
+      ArrowDown: (index + 1) % items.length,
+      ArrowUp: (index + items.length - 1) % items.length,
+      Home: 0,
+      End: items.length - 1
+    }[e.key]
+    if (Number.isInteger(next)) {
+      e.preventDefault()
+      items[next].focus()
+    }
+  })
 
   async function handleDeleteSnippet(snippet) {
     if (!snippetDeleteConfirmMap.has(snippet.id)) {
+      const selector = '.list-actions .danger-ico'
       const timer = setTimeout(() => {
         snippetDeleteConfirmMap.delete(snippet.id)
-        renderContent()
+        renderConfirmation(snippet, selector)
       }, 3000)
       snippetDeleteConfirmMap.set(snippet.id, timer)
-      renderContent()
+      renderConfirmation(snippet, selector)
       return
     }
     await deleteSnippetConfirmed(snippet)
@@ -1773,7 +1816,7 @@
       void handleRunSnippet(snippet, modeOverride, card)
     })
     card.addEventListener('keydown', (e) => {
-      if (e.target !== card) return
+      if (e.target !== card || e.repeat || e.isComposing) return
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault()
         const modeOverride = e.shiftKey ? altMode : undefined
@@ -2043,6 +2086,7 @@
       : ''
     toggle.innerHTML = `${gripHtml}<span>${collapsible ? (isCollapsed ? '▸' : '▾') : '•'}</span>${iconHtml}<span>${escapeHtml(title)}</span><span class="folder-count">${items.length}</span>`
     if (collapsible) {
+      toggle.setAttribute('aria-expanded', String(!isCollapsed))
       toggle.addEventListener('click', () => {
         if (Date.now() < justDraggedUntil) return
         const nextSet = new Set(state.ui?.collapsedFolders || [])
@@ -2785,6 +2829,9 @@
     }
   }
 
+  const app = document.querySelector('.app')
+  let snippetOpener = null
+
   function openSnippetModal(snippet, defaultFolderId) {
     hideCardTooltip(false)
     closeCardContextMenu()
@@ -2815,13 +2862,27 @@
     els.fConfirm.checked = isEdit ? Boolean(snippet.confirm) : false
     els.deleteSnippetBtn.classList.toggle('hidden', !isEdit)
 
+    snippetOpener = document.activeElement
+    app.inert = true
     els.snippetModal.classList.remove('hidden')
+    els.snippetModal.querySelector('.modal-body').scrollTop = 0
     els.fLabel.focus()
   }
 
   function closeSnippetModal() {
+    if (els.snippetModal.classList.contains('hidden')) return
     resetModalDeleteConfirm()
     els.snippetModal.classList.add('hidden')
+    app.inert = false
+    // Saving can replace the entire card, including the original button.
+    const id = els.fSnippetId.value
+    const card = id && els.contentArea.querySelector('[data-snippet-id="' + CSS.escape(id) + '"]')
+    const trigger = snippetOpener?.isConnected && app.contains(snippetOpener)
+      ? snippetOpener
+      : card && card.querySelector('.tile-more-btn, .edit-ico')
+    const target = trigger || els.addSnippetBtn
+    target.focus({ preventScroll: true })
+    snippetOpener = null
   }
 
   async function moveFolder(folderId, delta) {
@@ -3083,12 +3144,17 @@
     els.syncPathInput.value = settings.syncFilePath || ''
     pendingSyncConflict = null
     renderSyncUi()
+    app.inert = true
     els.settingsModal.classList.remove('hidden')
     syncSettingsModalHeight()
+    els.settingsModal.querySelector('[aria-selected="true"]').focus()
   }
 
   function closeSettingsModal() {
+    if (els.settingsModal.classList.contains('hidden')) return
     els.settingsModal.classList.add('hidden')
+    app.inert = false
+    els.settingsBtn.focus({ preventScroll: true })
   }
 
   // Event bindings
@@ -3318,9 +3384,8 @@
     snippetFormSubmitting = true
     if (els.saveSnippetBtn) els.saveSnippetBtn.disabled = true
     try {
-      await saveState({ ...state, snippets: nextSnippets })
-      closeSnippetModal()
-      showToast(existing ? tr('snippetUpdated') : tr('snippetAdded'))
+      const message = existing ? tr('snippetUpdated') : tr('snippetAdded')
+      if (await saveState({ ...state, snippets: nextSnippets }, message)) closeSnippetModal()
     } finally {
       snippetFormSubmitting = false
       if (els.saveSnippetBtn) els.saveSnippetBtn.disabled = false
@@ -3340,9 +3405,7 @@
     }
     resetModalDeleteConfirm()
     const nextSnippets = state.snippets.filter((s) => s.id !== id)
-    await saveState({ ...state, snippets: nextSnippets })
-    closeSnippetModal()
-    showToast(tr('snippetDeleted'))
+    if (await saveState({ ...state, snippets: nextSnippets }, tr('snippetDeleted'))) closeSnippetModal()
   })
 
   els.settingsBtn.addEventListener('click', () => openSettingsModal())
@@ -3718,8 +3781,26 @@
   })
 
   document.addEventListener('keydown', (e) => {
+    if (e.repeat && e.key === 'Enter' && e.target.closest?.('button')) {
+      e.preventDefault()
+      return
+    }
     const isSnippetModalOpen = !els.snippetModal.classList.contains('hidden')
     const isSettingsModalOpen = !els.settingsModal.classList.contains('hidden')
+
+    if (e.key === 'Tab' && (isSnippetModalOpen || isSettingsModalOpen)) {
+      const modal = isSnippetModalOpen ? els.snippetModal : els.settingsModal
+      const fields = Array.from(modal.querySelectorAll('button, input, textarea, a[href], [tabindex]'))
+        .filter((el) => el.tabIndex >= 0 && !el.disabled && el.getClientRects().length)
+      const first = fields[0]
+      const last = fields.at(-1)
+      if (!fields.includes(document.activeElement) || document.activeElement === (e.shiftKey ? first : last)) {
+        e.preventDefault()
+        const target = e.shiftKey ? last : first
+        target?.focus()
+      }
+      return
+    }
 
     if (e.key === 'Escape') {
       if (cardMenuState.snippetId) {
@@ -3739,7 +3820,7 @@
       }
       return
     }
-    if (e.repeat || e.isComposing) return
+    if (e.repeat || e.isComposing || cardMenuState.snippetId) return
     if (isSnippetModalOpen) {
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
         e.preventDefault()
