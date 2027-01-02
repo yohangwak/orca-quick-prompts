@@ -3702,6 +3702,27 @@
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
   }
 
+  function isEditableTextKey(e) {
+    if (e.getModifierState?.('AltGraph')) return true
+    if (!e.metaKey && !e.ctrlKey && !e.altKey) return true
+    if (isMac && e.altKey && !e.metaKey && !e.ctrlKey) return true
+    const key = typeof e.key === 'string' ? e.key.toLowerCase() : ''
+    const codeLetter = typeof e.code === 'string' ? e.code.match(/^Key([A-Z])$/)?.[1]?.toLowerCase() || '' : ''
+    const letter = key.length === 1 && key >= 'a' && key <= 'z' ? key : codeLetter
+    const primary = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
+    const editKeys = e.shiftKey ? ['a', 'c', 'v', 'x', 'z'] : ['a', 'c', 'v', 'x', 'z', 'y']
+    if (primary && !e.altKey && letter && editKeys.includes(letter)) return true
+    if (isMac && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && letter && 'abdefhknoptvy'.includes(letter)) {
+      return true
+    }
+    if (
+      ['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'home', 'end', 'backspace', 'delete', 'enter', 'tab'].includes(key)
+    ) {
+      return true
+    }
+    return false
+  }
+
   document.addEventListener(
     'pointerdown',
     (e) => {
@@ -3751,7 +3772,7 @@
     if (isSettingsModalOpen) {
       return
     }
-    if (isEditableElement(e.target)) return
+    if (isEditableElement(e.target) && isEditableTextKey(e)) return
 
     const sc = shortcuts || createDefaultShortcuts()
     const toggleBindings = sc.toggle?.raw || []
